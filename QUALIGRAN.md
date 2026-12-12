@@ -1,0 +1,61 @@
+# Comercial da Qualigran (cópia do Comercial do JOGA Analytics)
+
+**Leia primeiro.** Este repositório é uma CÓPIA do Comercial do produto (`multpelhtlm`, commit `65f1cda`,
+12/12/2026), feita para que nada do segmento de rocha encoste na Multpel. O manual do produto (README do repositório do
+produto) vale para tudo o que não está listado aqui; os documentos da Multpel foram tirados desta cópia.
+
+## De onde vêm os dados
+- **Banco analítico `qualigran_analitico`**, no Postgres compartilhado do servidor JOGA. Quem preenche é o
+  **extrator do ERP**, no contêiner `extrator-qualigran`. O código dele **não está aqui** (fica na pasta de
+  infraestrutura do projeto, fora de repositório).
+- O extrator grava a cópia fiel do ERP, a régua de venda (view `venda_item`) e as tabelas no formato
+  Winthor que este app lê (`faturamento_vendas`, `pcclient`, `pcusuari`, `pcprodut`, `pcpedc`…).
+- O mapeamento rocha → Winthor (documentado fora do repositório):
+  - produto = material; departamento = composição ("tipo de pedra");
+  - seção/fornecedor = classe ("linha": básica, importada, exótica); marca = acabamento;
+  - supervisor = filial; peso = 1 com qt em m² (valor médio por peso = R$/m²);
+  - pedido = documento (o nº do pedido do ERP se repete entre filiais).
+- O app roda com `DATA_SOURCE=postgres`. O caminho Power BI fica dormente.
+
+## O que mudou em relação ao produto
+| Onde | O quê | Liga/desliga |
+|---|---|---|
+| `server.py` `/api/me` | informa `sem_custo` e `rotulos_rocha` | `SEM_CUSTO` / `ROTULOS_ROCHA` (padrão 1) |
+| `static/joga-header.js` | **Base sem custo**: some coluna, cartão e série de lucro/margem (veio da cópia da Sollis; aqui o "valor médio por peso" FICA, porque é R$/m²). **Vocabulário da rocha**: troca só o texto visível (nunca `<td>`, campo ou código); sem custo, "por lucro" vira "por venda" | idem |
+| `static/tema.css` | classes `.so-custo` / `.so-com-sem-custo` e reflow dos cartões | — |
+| `static/fetch-resiliente.js` + `/api/pbi/refresh` | topo mostra "Dados atualizados em … · vendas até …" (tabela de cargas do extrator) no lugar do Power BI | modo postgres |
+| `provider_sql.py` | `deptos_map_sintetico` lê `pcdepto`/`pcsecao` (nomes reais); `ultima_carga()` | — |
+| `vendedores.html` | Top 10 por **venda** (o de lucro sumia no modo sem custo) | — |
+| `abc.html` | margem marcada como `.so-custo`; exemplos de busca da rocha | — |
+| `categorias.html` | aviso da Multpel trocado pelo da rocha | — |
+| `curva_abc.py` | mínimo de produtos para a curva ser "confiável": 40 (era 200, de distribuidor) | `ABC_MIN_PRODUTOS` |
+| removidos | dumps de API com dado real da Multpel (`*.json` da raiz, `vend.js`), documentos e manuais da Multpel (`docs/`, `PLANO.md`, `MANUAL.md`, `RCA_ESTRUTURA.md`, README do produto, `.md` da demo) e os `docker-compose` de implantação da Multpel | — |
+
+### Trazido da cópia da Sollis (base sem custo e tablet, 12/12/2026)
+| Onde | O quê |
+|---|---|
+| `rfm.py` | **Ciclo junta notas a até 3 dias** (`juntar_reposicoes`): na Qualigran, parte relevante das recompras cai a até 3 dias (carga dividida). Mantida a régua única do ciclo do produto, que a Sollis não tem. Teste ajustado |
+| `static/drill-cliente.js` | Ficha do cliente: "Venda perdida proj." no lugar de "Lucro perdido"; nome do vendedor no lugar de "RCA 123"; lucro por departamento só com custo |
+| `categorias.html` | Mapa de árvore: cor = **participação na venda** (sem custo, a margem pintava tudo igual); "x% da venda · n clientes" |
+| `server.py` alertas do vendedor | "Em risco" e campeões medidos pela **venda** ("R$ x/mês em compras") |
+| `metas.html` | Sem a aba Rentabilidade e sem "Importar do BI"; coluna "Rentab." do editor some (`RE_CUSTO` pega `rentab`) |
+| `static/joga-header.js` | Filtros com lista (`datalist`) aplicam na hora no tablet; "+ lucro" sai dos títulos |
+| `static/tema.css` | Gráfico em grid encolhe com a tela (girar o tablet não estoura a fileira) |
+| `server.py` cockpit do vendedor | "Filial" vem do `pcsuperv` (antes buscava no mapa de vendedores e trazia um cadastro de código igual) |
+
+Ficaram de fora, de propósito: app do vendedor, pedidos, faturamento, cadastros, preços e limite de comissão,
+Registro, Equipe e metas por produto (escopo da Sollis, não contratado aqui). Candidatos para depois:
+**seletor de período** (`static/periodo.js`: mês, 3/6/12 meses, ano, intervalo, com o ano anterior, que é o que o
+"Receita Mensal" do Tableau faz) e o **PDF de Vendedores**.
+
+## Levar uma melhoria do produto para cá
+É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
+tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.
+
+## Implantação
+- Imagem: `ghcr.io/jogasolucoesempresarias-debug/qualigran:latest`, gerada pelo GitHub Actions a cada push
+  na `main` (`.github/workflows/deploy.yml`).
+- Stack: `deploy/stack-qualigran.yml` (modelo; os segredos ficam no Portainer, nunca no git).
+- Endereço: `https://qualigran.jogasolucoes.com.br`.
+- Banco do app: `qualigran_app`. O usuário `qualigran_app` é dono dele e só LÊ o `qualigran_analitico`.
+- Depois do 1º deploy: `python -X utf8 init_db.py` dentro do contêiner (cria as tabelas e o admin).

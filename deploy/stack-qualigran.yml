@@ -1,0 +1,57 @@
+# Stack do Comercial da Qualigran no servidor JOGA (Portainer → Stacks → Add stack → Web editor).
+# MODELO: os valores ${...} ficam no Portainer (ou na versão preenchida, que NUNCA vai para o git).
+# Fonte de dados: banco qualigran_analitico, alimentado pelo extrator do ERP (contêiner extrator-qualigran).
+version: '3.8'
+
+services:
+  qualigran-app:
+    image: ghcr.io/jogasolucoesempresarias-debug/qualigran:latest
+    networks: [proxy, qualigran-internal]
+    environment:
+      FLASK_ENV: production
+      TZ: America/Sao_Paulo
+      SECRET_KEY: ${SECRET_KEY}
+      MODULOS: comercial
+      DATA_SOURCE: postgres
+      SEM_CUSTO: "1"            # o ERP não traz custo: esconde lucro e margem
+      ROTULOS_ROCHA: "1"        # tipo de pedra, linha, acabamento, filial, m²
+      # banco do app (login, usuários, metas, tratativas)
+      DB_HOST: postgres_postgres
+      DB_PORT: "5432"
+      DB_NAME: qualigran_app
+      DB_USER: qualigran_app
+      DB_PASSWORD: ${DB_PASSWORD}
+      # banco analítico (só leitura para este usuário)
+      ANALYTICS_DB_HOST: postgres_postgres
+      ANALYTICS_DB_PORT: "5432"
+      ANALYTICS_DB_NAME: qualigran_analitico
+      ANALYTICS_DB_USER: qualigran_app
+      ANALYTICS_DB_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: qualigran-redis
+      REDIS_PORT: "6379"
+      CRON_HABILITADO: "false"  # sem e-mails automáticos até combinar com a Qualigran
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_SENHA: ${ADMIN_SENHA}
+    deploy:
+      replicas: 1
+      restart_policy: { condition: on-failure, delay: 10s }
+      labels:
+        - "traefik.enable=true"
+        - "traefik.docker.network=proxy"
+        - "traefik.http.routers.qualigran.rule=Host(`qualigran.jogasolucoes.com.br`)"
+        - "traefik.http.routers.qualigran.entrypoints=websecure"
+        - "traefik.http.routers.qualigran.tls.certresolver=le"
+        - "traefik.http.services.qualigran.loadbalancer.server.port=5000"
+
+  qualigran-redis:
+    image: redis:7-alpine
+    networks: [qualigran-internal]
+    deploy:
+      replicas: 1
+      restart_policy: { condition: on-failure }
+
+networks:
+  proxy:
+    external: true
+  qualigran-internal:
+    driver: overlay
