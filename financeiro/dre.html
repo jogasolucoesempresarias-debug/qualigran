@@ -133,8 +133,9 @@
       data de emissão (o que já foi pago + o que está em aberto). Caixa: o que entrou e saiu do banco no mês.
       <b>Importação</b> não tem título no ERP (o contêiner é pago direto do banco): entra pela data do pagamento nos dois regimes.
       O ERP não tem custo por produto, então este é o DRE da empresa, não por material.
-      <b>Classificação sugerida</b>: pagamento sem conta no ERP vai para a linha em que o mesmo fornecedor é classificado nas outras
-      vezes (80% ou mais do valor, com 3 lançamentos ou mais); no detalhe ele aparece como <span class="tag amar">sugerida</span>
+      <b>Classificação sugerida</b>: pagamento sem conta no ERP é classificado pelo histórico quando ele diz o que é (despachante e
+      invoice = importação, tarifa, comissão, retirada; cheque devolvido sai do DRE) ou vai para a linha em que o mesmo fornecedor é
+      classificado nas outras vezes (80% ou mais do valor, com 3 lançamentos ou mais); no detalhe ele aparece como <span class="tag amar">sugerida</span>
       e a chave <i>Só ERP</i> mostra o DRE sem ela. O que nem assim tem conta fica fora do resultado, na última linha; a planilha
       do topo lista tudo para o financeiro corrigir no ERP. Lotes de baixa do caixa ("PG. - …", "REC. - …") repetem títulos já
       pagos e não entram.

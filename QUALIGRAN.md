@@ -86,7 +86,8 @@ usuário (Admin), cartão no portal e menu lateral próprio. Só existe com `fin
   anterior, cascata, composição, Pareto, detalhamento linha → conta → lançamento). Competência ou caixa.
 - Regras em `financeiro/dados.py` (`REGRAS`, `classificar`): plano gerencial do ERP por prefixo; contêiner/invoice =
   importação (pelo caixa); conta de banco = conta sem código com nome de banco/caixa; sem conta fica fora do resultado.
-- **Classificação sugerida** (chave "ERP + sugerida" | "Só ERP"): pagamento sem conta ganha a linha do DRE em que o mesmo
+- **Classificação sugerida** (chave "ERP + sugerida" | "Só ERP"): primeiro pelo histórico (`HIST_REGRAS`: despachante/
+  invoice = importação, tarifa, comissão, retirada, passagem; cheque devolvido = fora); senão a linha do DRE em que o mesmo
   fornecedor cai nas outras vezes (≥ 80% do valor, ≥ 3 lançamentos; ignora cheque devolvido/empréstimo). Marcada como
   "sugerida" no detalhe; `/financeiro/api/dre/sugestoes.csv` lista tudo para o financeiro corrigir no ERP.
 - **Lotes de baixa do caixa não entram**: "PG. - …" / "REC. - …" sem contrapartida são o lado do banco de títulos já

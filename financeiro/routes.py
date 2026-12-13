@@ -153,7 +153,7 @@ def api_dre_sugestoes_csv():
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=';')
     w.writerow(['Data', 'Origem', 'Fornecedor / pessoa', 'Histórico', 'Valor', 'Código sugerido', 'Conta sugerida',
-                'Linha do DRE', 'Participação da linha no fornecedor', 'Lançamentos que embasam'])
+                'Linha do DRE', 'Por que'])
     w.writerows(linhas)
     return Response('\ufeff' + buf.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename=pagamentos_sem_conta.csv'})

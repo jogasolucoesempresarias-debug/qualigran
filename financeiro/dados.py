@@ -93,6 +93,7 @@ def _contas(cur):
     """{cod_cta: (contab, nome, linha)} e o conjunto das contas de caixa (bancos)."""
     cur.execute("SELECT cod_cta, coalesce(trim(contab_cta), ''), coalesce(trim(nom_cta), '') FROM redsis_conta")
     contas = {c: (k, n, classificar(k, n)) for c, k, n in cur.fetchall()}
+    contas[CTA_IMPORTACAO_HIST] = ('', 'DESPACHANTE / COMPLEMENTO DE INVOICE', 'importacao')
     cur.execute(_SQL_LANC.split('\nSELECT', 1)[0].replace('WITH bancos AS (', '', 1).rsplit(')', 1)[0])
     bancos = {r[0] for r in cur.fetchall()}
     return contas, bancos
@@ -163,6 +164,35 @@ _SUG_CACHE = {'chave': None, 'mapa': {}}
 _PCH = "upper(trim(coalesce(pessoa, '')))"
 
 
+# Histórico que diz o que o pagamento é, mesmo sem conta e sem fornecedor (a "pessoa" é o próprio banco).
+# Ordem importa: a primeira que casar vence. Código = conta gerencial de destino (CONTAB); None = conta virtual.
+CTA_IMPORTACAO_HIST = -900
+HIST_REGRAS = [
+    (r'COMISS', '2.01.01.01'),                                                   # comissão (antes de "importação")
+    (r'CH(EQUE|Q)[^A-Z]*DEVOLVID|DEVOLU[CÇ][AÃ]O (DE )?PIX', '5.01'),           # transitório: fora do DRE
+    (r'DESPACHANTE|ADUANEIR|NACIONALIZ|DESEMBARA|IN[VC]OICE|CONTAINER|CONT[EÊ]INER', None),   # importação
+    (r'^ *TARIFA|PACOTE DE SERVI|\mIOF\M|CESTA DE SERV|MANUT.{0,6}CONTA', '2.02.06.02.99'),  # tarifa bancária
+    (r'RETIRADA', '2.02.04.01'),                                                 # retirada de sócio
+    (r'PASSAGE', '2.02.11.01'),                                                  # viagem
+]
+
+
+def _hist_case(contas):
+    """CASE SQL: conta sugerida pelo histórico (só para quem está sem conta), ou NULL."""
+    por_cod = {}
+    for cta, (k, _n, _l) in contas.items():
+        if k and k not in por_cod:
+            por_cod[k] = cta
+    partes, args = [], []
+    for rx, cod in HIST_REGRAS:
+        cta = CTA_IMPORTACAO_HIST if cod is None else por_cod.get(cod)
+        if cta is None:
+            continue
+        partes.append('WHEN coalesce(hist, %s) ~* %s THEN %s')
+        args += ['', rx, cta]
+    return ('CASE ' + ' '.join(partes) + ' END') if partes else 'NULL', args
+
+
 def _linha(contas, cta):
     return contas.get(cta, ('', '', 'sem_conta'))[2] if cta else 'sem_conta'
 
@@ -204,21 +234,31 @@ def sugestoes(cur, contas=None):
     return mapa
 
 
+def _efetiva(mapa, mov, cta, pch, hcta):
+    """(conta efetiva, sugerida?): o histórico vence (é específico do lançamento); depois o fornecedor."""
+    if mov == 'E' and hcta is not None:
+        return hcta, True
+    sg = mapa.get(pch) if (mov == 'E' and pch) else None
+    return (sg[0], True) if sg else (cta, False)
+
+
 def _lancs(cur, contas, d0, d1, regime, sug, por_mes=False):
-    """Lançamentos agregados -> (mês|(), mov, conta efetiva, sugerida?, valor, nº). A pessoa só entra no GROUP BY
-    para o que está sem conta (é o que a sugestão precisa), para a agregação continuar pequena."""
+    """Lançamentos agregados -> (mês|(), mov, conta efetiva, sugerida?, valor, nº). Pessoa e regra do histórico só
+    entram no GROUP BY para o que está sem conta (é o que a sugestão precisa), para a agregação continuar pequena."""
     col, extra = _filtro_regime(regime)
     sem = _sem_conta_ctas(contas)
     mapa = sugestoes(cur, contas) if sug else {}
+    hcase, hargs = _hist_case(contas) if sug else ('NULL', [])
     g = f"extract(year FROM {col})::int AS a, extract(month FROM {col})::int AS m, " if por_mes else ''
     gb = 'a, m, ' if por_mes else ''
-    cur.execute(f"""SELECT {g} mov, cta, CASE WHEN cta = ANY(%s) THEN {_PCH} END AS pch, sum(valor), count(*)
+    cur.execute(f"""SELECT {g} mov, cta, CASE WHEN cta = ANY(%s) THEN {_PCH} END AS pch,
+                           CASE WHEN cta = ANY(%s) THEN {hcase} END AS hcta, sum(valor), count(*)
                     FROM ({_SQL_LANC}) l WHERE {col} BETWEEN %s AND %s AND {extra}
-                    GROUP BY {gb} mov, cta, pch""", (sem, d0, d1))
+                    GROUP BY {gb} mov, cta, pch, hcta""", [sem, sem] + hargs + [d0, d1])
     for r in cur.fetchall():
-        *mes, mov, cta, pch, v, n = r
-        sg = mapa.get(pch) if (mov == 'E' and pch) else None
-        yield tuple(mes), mov, (sg[0] if sg else cta), bool(sg), float(v or 0), n
+        *mes, mov, cta, pch, hcta, v, n = r
+        ef, sg = _efetiva(mapa, mov, cta, pch, hcta)
+        yield tuple(mes), mov, ef, sg, float(v or 0), n
 
 
 def dre_valores(cur, meses, regime='competencia', sug=True):
@@ -364,6 +404,24 @@ def dre_detalhe(meses, regime='competencia', linha=None, sug=True):
     return {'ok': True, 'grupos': lista}
 
 
+def _sem_conta_linhas(cur, contas, d0, d1, regime, sug):
+    """Pagamentos sem conta do período, um por linha, com a sugestão aplicada: (data, origem, pessoa, hist, valor,
+    conta efetiva, sugerida?, base) — base = 'histórico' ou (participação, nº) do fornecedor."""
+    col, extra = _filtro_regime(regime)
+    sem = _sem_conta_ctas(contas)
+    mapa = sugestoes(cur, contas) if sug else {}
+    hcase, hargs = _hist_case(contas) if sug else ('NULL', [])
+    cur.execute(f"""SELECT {col}, origem, pessoa, hist, valor, {_PCH}, {hcase}
+                    FROM ({_SQL_LANC}) l WHERE {col} BETWEEN %s AND %s AND {extra} AND mov = 'E' AND cta = ANY(%s)
+                    ORDER BY valor DESC""", hargs + [d0, d1, sem])
+    out = []
+    for d, o, pessoa, hist, v, pch, hcta in cur.fetchall():
+        ef, sg = _efetiva(mapa, 'E', 0, pch, hcta)
+        base = 'histórico' if hcta is not None else (mapa[pch][1:] if sg else None)
+        out.append((d, o, pessoa, hist, float(v or 0), ef, sg, base))
+    return out
+
+
 ORIGEM = {'bx': 'Título pago', 'ab': 'Título em aberto', 'cx': 'Caixa'}
 
 
@@ -374,21 +432,18 @@ def dre_lancamentos(meses, regime, linha, cta, limite=200, sug=True, sugerido=Fa
         contas, _ = _contas(cur)
         d0, d1 = _intervalo(meses)
         col, extra = _filtro_regime(regime)
-        sem = _sem_conta_ctas(contas)
-        mapa = sugestoes(cur, contas) if sug else {}
-        if linha == 'sem_conta':
-            filtro, args = f"mov = 'E' AND cta = ANY(%s) AND NOT ({_PCH} = ANY(%s))", [sem, list(mapa)]
-        elif sugerido:
-            pessoas = [p for p, (ct, _, _) in mapa.items() if ct == cta]
-            filtro, args = f"mov = 'E' AND cta = ANY(%s) AND {_PCH} = ANY(%s)", [sem, pessoas]
+        if linha == 'sem_conta' or sugerido:
+            alvo = [r for r in _sem_conta_linhas(cur, contas, d0, d1, regime, sug)
+                    if (not r[6] if linha == 'sem_conta' else (r[6] and r[5] == cta))]
+            itens = [(r[1], 'E', r[0], r[2], r[3], r[4]) for r in alvo[:limite]]
         else:
-            filtro, args = 'cta = %s', [cta]
-        cur.execute(f"""SELECT origem, mov, {col}, pessoa, hist, valor FROM ({_SQL_LANC}) l
-                        WHERE {col} BETWEEN %s AND %s AND {extra} AND {filtro}
-                        ORDER BY valor DESC LIMIT %s""", [d0, d1] + args + [limite])
+            cur.execute(f"""SELECT origem, mov, {col}, pessoa, hist, valor FROM ({_SQL_LANC}) l
+                            WHERE {col} BETWEEN %s AND %s AND {extra} AND cta = %s
+                            ORDER BY valor DESC LIMIT %s""", [d0, d1, cta, limite])
+            itens = cur.fetchall()
         return {'ok': True, 'itens': [{'origem': ORIGEM.get(o, o), 'mov': mv, 'data': d.isoformat() if d else None,
                                        'pessoa': p or '', 'hist': (h or '').strip(), 'valor': float(v or 0)}
-                                      for o, mv, d, p, h, v in cur.fetchall()]}
+                                      for o, mv, d, p, h, v in itens]}
 
 
 def sugestoes_planilha(meses, regime='competencia'):
@@ -397,18 +452,18 @@ def sugestoes_planilha(meses, regime='competencia'):
         cur = c.cursor()
         contas, _ = _contas(cur)
         d0, d1 = _intervalo(meses)
-        col, extra = _filtro_regime(regime)
-        mapa = sugestoes(cur, contas)
-        cur.execute(f"""SELECT {col}, origem, pessoa, hist, valor FROM ({_SQL_LANC}) l
-                        WHERE {col} BETWEEN %s AND %s AND {extra} AND mov = 'E' AND cta = ANY(%s)
-                        ORDER BY valor DESC""", (d0, d1, _sem_conta_ctas(contas)))
         linhas = []
-        for d, o, pessoa, hist, v in cur.fetchall():
-            sg = mapa.get((pessoa or '').upper().strip())
-            k, nome, ln = contas[sg[0]] if sg else ('', '', '')
+        for d, o, pessoa, hist, v, ef, sg, base in _sem_conta_linhas(cur, contas, d0, d1, regime, True):
+            k, nome, ln = contas[ef] if sg else ('', '', '')
+            if base == 'histórico':
+                motivo = 'pelo histórico do lançamento'
+            elif base:
+                motivo = f'{base[0]:.0%} do fornecedor nesta linha ({base[1]} lançamentos)'
+            else:
+                motivo = ''
             linhas.append([d.isoformat() if d else '', ORIGEM.get(o, o), (pessoa or '').strip(), (hist or '').strip(),
-                           f'{float(v or 0):.2f}'.replace('.', ','), k, nome, ROTULO.get(ln, ''),
-                           f'{sg[1]:.0%}' if sg else '', str(sg[2]) if sg else ''])
+                           f'{v:.2f}'.replace('.', ','), k, nome, ROTULO.get(ln, 'Fora do DRE' if ln == 'fora' else ''),
+                           motivo])
         return linhas
 
 
