@@ -294,7 +294,7 @@ async function abrirDrill(aquisicao, mes_relativo) {
           <div style="font-size:0.72rem;color:var(--text-dim);">${r.cidade || '—'}/${r.uf || '—'} · ${r.vendedor || '—'} · seg ${r.segmento || '—'}</div>
         </div>
         <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.82rem;">
-          ${r.lucro_12m != null ? BRL.format(r.lucro_12m) : '—'}
+          ${(r.venda_12m ?? r.lucro_12m) != null ? BRL.format(r.venda_12m ?? r.lucro_12m) : '—'}
         </div>
       </div>
     `).join('') || '<div style="color:var(--text-dim);padding:10px;">Sem dados.</div>';

@@ -299,6 +299,30 @@ def top_produtos_cliente(codcli, limit=10):
                 for cp, desc, qt, v in cur.fetchall() if cp is not None]
 
 
+def vendedor_top(codusur, periodo="12m", limit=10, supervisores=None):
+    """Dashboard → clique no vendedor: {clientes: [...], produtos: [...]} do vendedor no período
+    (venda bruta do faturamento, a mesma régua dos rankings). `supervisores` = filtro de filial da tela."""
+    d0, d1 = periodo_sql(periodo)
+    w = " AND codusur = %s"
+    args = [d0, d1, int(codusur)]
+    if supervisores:
+        w += f" AND codsupervisor IN ({','.join(str(int(s)) for s in supervisores)})"
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"SELECT codcli, max(cliente), max(uf), max(cidade), {VB} v FROM faturamento_vendas "
+                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codcli HAVING {VB} > 0 "
+                    f"ORDER BY v DESC LIMIT %s", (*args, int(limit)))
+        clientes = [{"codcli": cc, "cliente": cli, "uf": uf, "cidade": cid, "venda": float(v)}
+                    for cc, cli, uf, cid, v in cur.fetchall()]
+        cur.execute(f"SELECT codprod, max(descricao), coalesce(sum(qt) FILTER (WHERE codoper='S'),0), "
+                    f"count(DISTINCT codcli) FILTER (WHERE codoper='S'), {VB} v FROM faturamento_vendas "
+                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codprod HAVING {VB} > 0 "
+                    f"ORDER BY v DESC LIMIT %s", (*args, int(limit)))
+        produtos = [{"codprod": cp, "descricao": desc or f"Produto {cp}", "qt": float(qt or 0),
+                     "clientes": ncli or 0, "venda": float(v)} for cp, desc, qt, ncli, v in cur.fetchall()]
+    return {"clientes": clientes, "produtos": produtos, "de": d0.isoformat(), "ate": d1.isoformat()}
+
+
 # ───────────────────────── Fase 4b: endpoints comerciais que faltaram na Fase 2 ─────────────────────────
 def fornecedores_map():
     """{codfornec_str: nome} — FORNECPRINC textual da faturamento_vendas (distinct). Espelha
@@ -579,7 +603,11 @@ def clientes_excluidos():
 def supervisores_map():
     with analytics_conn() as c:
         cur = c.cursor()
-        cur.execute("SELECT codsupervisor, nome, tiposupervisor FROM pcsuperv")
+        # só filial com venda nos últimos 2 anos: filial que parou (a empresa do grupo vendeu até 2019)
+        # virava botão de filtro vazio no Dashboard
+        cur.execute("SELECT s.codsupervisor, s.nome, s.tiposupervisor FROM pcsuperv s "
+                    "WHERE EXISTS (SELECT 1 FROM faturamento_vendas f WHERE f.codsupervisor = s.codsupervisor "
+                    "AND f.dtsaida >= %s)", (hoje_analitico() - timedelta(days=730),))
         return {str(cs): {"nome": nome or f"Time {cs}", "tipo": tipo}
                 for cs, nome, tipo in cur.fetchall() if cs is not None}
 
@@ -1197,6 +1225,28 @@ def radar_produto_detalhe(codprod, dias, codepto=None):
                         (int(codepto), int(codprod), d_rec))
             canib = {r[0] for r in cur.fetchall() if r[0] is not None}
     return {"cli": cli, "rec": rec, "ant": ant, "canib": canib}
+
+
+def radar_produto_vendedores(codprod, rbac=None, codcli=None):
+    """Radar → ranking de vendedores DESTE produto nos últimos 12 meses (quem mais vende, para quantos
+    clientes). `codcli`: marca quem vendeu o produto para esse cliente. [{codusur, nome, venda, clientes,
+    m2, ultima, vendeu_ao_cliente}]"""
+    d12 = hoje_analitico() - timedelta(days=365)
+    w = escopo_where(rbac, "faturamento_vendas")
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT r.*, u.nome FROM (
+                SELECT codusur, {VB} v, count(DISTINCT codcli) FILTER (WHERE codoper='S') nc,
+                       coalesce(sum(qt) FILTER (WHERE codoper='S'), 0) q, max(dtsaida) ult,
+                       bool_or(codcli = %s) vc
+                FROM faturamento_vendas
+                WHERE codprod = %s AND dtsaida >= %s AND codusur > 0{w}
+                GROUP BY codusur) r
+            LEFT JOIN pcusuari u ON u.codusur = r.codusur
+            WHERE r.v > 0 ORDER BY r.v DESC""", (int(codcli) if codcli else -1, int(codprod), d12))
+        return [{"codusur": cu, "nome": nome or f"Vendedor {cu}", "venda": float(v), "clientes": nc or 0,
+                 "m2": float(q or 0), "ultima": ult.isoformat() if ult else None, "vendeu_ao_cliente": bool(vc)}
+                for cu, v, nc, q, ult, vc, nome in cur.fetchall()]
 
 
 def radar_cliente_raw(codcli, dias):

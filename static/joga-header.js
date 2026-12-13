@@ -676,6 +676,11 @@
     const nos = [];
     while (w.nextNode()) nos.push(w.currentNode);
     nos.forEach(n => { const novo = trocarRotulo(n.nodeValue); if (novo !== n.nodeValue) n.nodeValue = novo; });
+    // UF "EX" = cliente do exterior no ERP (13/12/2026, "que estado é esse?"). Só o selo/célula com o
+    // texto exato muda; o valor do filtro (option, input) continua EX.
+    if (raiz.querySelectorAll) raiz.querySelectorAll('span, td, div').forEach(el => {
+      if (!el.firstElementChild && el.textContent.trim() === 'EX') { el.textContent = 'Exterior'; el.title = 'Cliente do exterior'; }
+    });
     (raiz.querySelectorAll ? raiz.querySelectorAll('[title], [placeholder]') : []).forEach(el => {
       ['title', 'placeholder'].forEach(a => { const v = el.getAttribute(a); if (v) { const nv = trocarRotulo(v); if (nv !== v) el.setAttribute(a, nv); } });
     });

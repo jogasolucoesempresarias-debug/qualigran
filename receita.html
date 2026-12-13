@@ -30,6 +30,13 @@
   .filtros label { display: block; font-size: 0.66rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
   .filtros select, .filtros input { width: 100%; padding: 7px 9px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 7px; font: inherit; font-size: 0.8rem; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+  /* (13/12/2026, pedido do João) o período em vigor escrito no topo, com as datas */
+  .periodo-topo { margin: -6px 0 12px; font-size: .86rem; color: var(--text-dim); }
+  .periodo-topo b { color: var(--text); font-weight: 600; }
+  .sigla-uf { font: 600 9px 'DM Sans', sans-serif; color: var(--text-dim); text-align: center; pointer-events: none; text-shadow: 0 0 3px var(--bg); }
+  .sigla-uf.tem { color: var(--text); }
+  .leaflet-tooltip.nome-cid { background: rgba(var(--bg-rgb), .8); color: var(--text); border: 0; box-shadow: none; padding: 1px 5px; font-size: 10px; }
+  .leaflet-tooltip.nome-cid::before { display: none; }
   .chip { background: rgba(var(--accent-rgb), .12); color: var(--accent); border: 1px solid rgba(var(--accent-rgb), .35); border-radius: 999px; padding: 3px 10px; font-size: .74rem; cursor: pointer; }
   .chip::after { content: ' ×'; font-weight: 700; }
 
@@ -90,6 +97,7 @@
     <div><label>Material</label><input id="f_material" list="dl_material" placeholder="Todos · digite"><datalist id="dl_material"></datalist></div>
     <div><button class="btn-sm" id="btn_limpar" type="button" style="width:100%">Limpar filtros</button></div>
   </div>
+  <div class="periodo-topo" id="periodo_topo"></div>
   <div class="chips" id="chips"></div>
   <div id="cliente_banner" class="cliente-banner hidden"></div>
 
@@ -147,7 +155,10 @@ const PALETA = () => [cssv('--accent') || '#38bdf8', cssv('--accent2') || '#818c
 
 // filtros "de clique" (cliente e UF não têm campo: viram chips)
 const extra = { cliente: null, clienteNome: '', uf: null };
-let OPC = null, _graficos = {}, _mapaUf = null, _mapaCid = null, _camadaUf = null, _camadaCid = null, _geoUf = null, _munCoord = null;
+let OPC = null, _graficos = {}, _mapaUf = null, _mapaCid = null, _camadaUf = null, _camadaCid = null, _geoUf = null, _munCoord = null, _siglasUf = null;
+// onde escrever a sigla quando o centro do retângulo do estado cai fora dele ou no mar
+const SIGLA_POS = { RN: [-5.8, -36.6], PB: [-7.2, -36.8], PE: [-8.4, -37.9], AL: [-9.6, -36.6], SE: [-10.6, -37.4],
+  RJ: [-22.3, -42.6], ES: [-19.6, -40.6], DF: [-15.8, -47.8], SC: [-27.3, -50.4], MA: [-5.2, -45.3] };
 
 async function init() {
   OPC = await window.fetchJSON('/api/receita/opcoes');
@@ -227,6 +238,8 @@ function render(d) {
   const k = d.kpis, a = d.kpis_ant, per = d.periodo;
   const f = s => s.split('-').reverse().join('/');
   document.getElementById('t_mensal').textContent = `Mês a mês × mesmo mês do ano anterior · ${per.rotulo} (${f(per.de)} a ${f(per.ate)})`;
+  document.getElementById('periodo_topo').innerHTML =
+    `Período: <b>${esc(per.rotulo)}</b> · <b>${f(per.de)} a ${f(per.ate)}</b> · comparado com ${f(per.comp_de)} a ${f(per.comp_ate)}`;
   document.getElementById('kpis').innerHTML = [
     kpi('Valor faturado', k.valor, a.valor, v => BRL.format(v), 'Produto + seguro + outras despesas'),
     kpi('Desconto', k.desconto, a.desconto, v => BRL.format(v)),
@@ -332,12 +345,19 @@ const pluginValorBarra = {
     const { ctx, chartArea } = chart; ctx.save();
     ctx.font = '500 10.5px "DM Sans", sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = cssv('--text') || '#e2e8f0';
     chart.getDatasetMeta(0).data.forEach((bar, i) => {
-      const t = `${compacto(ds.data[i] || 0)} · ${NUM1.format((ds.data[i] || 0) / tot * 100)}%`;
-      const w = ctx.measureText(t).width;
-      if (bar.x + 6 + w <= chartArea.right) {            // cabe depois da barra
-        ctx.fillStyle = cssv('--text') || '#e2e8f0'; ctx.textAlign = 'left'; ctx.fillText(t, bar.x + 6, bar.y);
-      } else {                                            // não cabe: dentro da barra, no fim dela
-        ctx.fillStyle = '#0b1220'; ctx.textAlign = 'right'; ctx.fillText(t, bar.x - 6, bar.y);
+      // (13/12/2026, "comeu um pedaço do número") barra média: o texto não cabia nem depois nem dentro e
+      // era cortado na base. Agora tenta o texto inteiro, depois sem o "R$", depois só o %; e escreve onde couber.
+      const pc = `${NUM1.format((ds.data[i] || 0) / tot * 100)}%`, val = compacto(ds.data[i] || 0);
+      const opcoes = [`${val} · ${pc}`, `${val.replace(/^R\$\s*/, '')} · ${pc}`, pc];
+      const dentro = bar.x - bar.base, fora = chartArea.right - bar.x;
+      for (const t of opcoes) {
+        const w = ctx.measureText(t).width;
+        if (w + 6 <= fora) {                               // cabe depois da barra
+          ctx.fillStyle = cssv('--text') || '#e2e8f0'; ctx.textAlign = 'left'; ctx.fillText(t, bar.x + 6, bar.y); return;
+        }
+        if (w + 12 <= dentro) {                            // cabe dentro da barra, no fim dela
+          ctx.fillStyle = '#0b1220'; ctx.textAlign = 'right'; ctx.fillText(t, bar.x - 6, bar.y); return;
+        }
       }
     });
     ctx.restore();
@@ -352,7 +372,8 @@ function barras(id, rows) {
     options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, layout: { padding: { right: 8 } },
       plugins: { legend: { display: false },
         tooltip: { callbacks: { label: c => `${BRL.format(c.parsed.x)} (${NUM1.format(c.parsed.x / tot * 100)}%)` } } },
-      scales: { x: { display: false, beginAtZero: true }, y: { ticks: { font: { size: 10 } }, grid: { display: false } } } } });
+      // folga de 45% no fim do eixo: a barra média deixa espaço para o valor escrito depois dela
+      scales: { x: { display: false, beginAtZero: true, max: Math.max(1, ...rows.map(x => x.v)) * 1.45 }, y: { ticks: { font: { size: 10 } }, grid: { display: false } } } } });
 }
 
 function tabela(id, rows, cab, cel, clique) {
@@ -390,14 +411,29 @@ function pintarMapas(d) {
       layer.bindTooltip(`<b>${ft.properties.uf}</b><br>${x ? BRL.format(x.v) + ' · ' + NUM1.format(x.v / tot * 100) + '%<br>' + NUM.format(x.c) + ' clientes' : 'sem venda'}`, { sticky: true });
       layer.on('click', () => { extra.uf = extra.uf === ft.properties.uf ? null : ft.properties.uf; carregar(); }); },
   }).addTo(_mapaUf);
+  // sigla de cada estado escrita no mapa (13/12/2026, pedido do João); não pega o clique (vai para o estado)
+  if (_siglasUf) _mapaUf.removeLayer(_siglasUf);
+  _siglasUf = L.layerGroup(_geoUf.features.map(ft => {
+    const c = SIGLA_POS[ft.properties.uf] || L.geoJSON(ft).getBounds().getCenter();
+    const tem = !!porUf[ft.properties.uf];
+    return L.marker(c, { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 'sigla-uf' + (tem ? ' tem' : ''), html: ft.properties.uf, iconSize: [24, 12], iconAnchor: [12, 6] }) });
+  })).addTo(_mapaUf);
   if (porUf.EX) _mapaUf.attributionControl.setPrefix(`Exterior: ${BRL.format(porUf.EX.v)}`); else _mapaUf.attributionControl.setPrefix('');
 
   if (_camadaCid) _mapaCid.removeLayer(_camadaCid);
   _camadaCid = L.layerGroup();
   const maxC = Math.max(1, ...d.por_cidade.map(x => x.v));
+  // Com um estado escolhido (mapa aproximado), as 8 maiores cidades ficam com o nome escrito; no Brasil
+  // inteiro os nomes encavalariam (Grande SP) — ali o nome aparece ao passar o dedo/mouse.
+  const nomear = new Set(extra.uf ? d.por_cidade.filter(x => _munCoord[x.chave]).slice().sort((a, b) => b.v - a.v).slice(0, 8).map(x => x.chave) : []);
   d.por_cidade.forEach(x => { const ll = _munCoord[x.chave]; if (!ll) return;
-    L.circleMarker(ll, { radius: 3 + Math.sqrt(x.v / maxC) * 20, color: cssv('--accent'), weight: 1, fillColor: cssv('--accent'), fillOpacity: .45 })
-      .bindTooltip(`<b>${esc(x.nome)}</b><br>${BRL.format(x.v)} · ${NUM.format(x.c)} clientes`).addTo(_camadaCid); });
+    const mk = L.circleMarker(ll, { radius: 3 + Math.sqrt(x.v / maxC) * 20, color: cssv('--accent'), weight: 1, fillColor: cssv('--accent'), fillOpacity: .45 });
+    if (nomear.has(x.chave)) mk.bindTooltip(esc(x.nome), { permanent: true, direction: 'right', className: 'nome-cid', offset: [6, 0] })
+      .on('mouseover', () => mk.setTooltipContent(`<b>${esc(x.nome)}</b><br>${BRL.format(x.v)} · ${NUM.format(x.c)} clientes`))
+      .on('mouseout', () => mk.setTooltipContent(esc(x.nome)));
+    else mk.bindTooltip(`<b>${esc(x.nome)}</b><br>${BRL.format(x.v)} · ${NUM.format(x.c)} clientes`);
+    mk.addTo(_camadaCid); });
   _camadaCid.addTo(_mapaCid);
   if (extra.uf) { const ft = _geoUf.features.find(f => f.properties.uf === extra.uf); if (ft) _mapaCid.fitBounds(L.geoJSON(ft).getBounds(), { padding: [10, 10] }); }
   else _mapaCid.setView([-14.5, -52], 3.75);

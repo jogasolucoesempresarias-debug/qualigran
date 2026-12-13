@@ -62,6 +62,23 @@
   .alerta .champs-list { display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.78rem; color: var(--text-dim); }
   .alerta .champs-list .ch { background: var(--surface); padding: 3px 8px; border-radius: 4px; cursor: pointer; }
   .alerta .champs-list .ch:hover { color: var(--accent); }
+  .alerta.clicavel { cursor: pointer; transition: background .15s; }
+  .alerta.clicavel:hover { background: rgba(var(--accent-rgb), .08); }
+  .alerta .alerta-acao { font-size: .74rem; color: var(--accent); font-weight: 600; }
+  .nav-vend { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+  .nav-vend label { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin-left: 8px; }
+  .nav-vend select { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 9px; font: inherit; font-size: .84rem; max-width: 320px; }
+  .btn-voltar { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; text-decoration: none; font-size: .82rem; font-weight: 600; }
+  .btn-voltar:hover { border-color: var(--accent); color: var(--accent); }
+  #riscoPanel table { width: 100%; border-collapse: collapse; font-size: .8rem; table-layout: fixed; }
+  #riscoPanel col.c-num { width: 92px; } #riscoPanel col.c-pl { width: 84px; }
+  #riscoPanel td { overflow-wrap: anywhere; }
+  #riscoPanel th { text-align: left; font-size: .64rem; text-transform: uppercase; color: var(--text-dim); padding: 6px; border-bottom: 1px solid var(--border); }
+  #riscoPanel td { padding: 8px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  #riscoPanel td.num { text-align: right; font-family: 'JetBrains Mono', monospace; white-space: nowrap; }
+  #riscoPanel .cli { cursor: pointer; font-weight: 600; }
+  #riscoPanel .cli:hover { color: var(--accent); }
+  #riscoPanel .sub { font-size: .7rem; color: var(--text-dim); font-weight: 400; }
 
   /* Charts grid */
   .charts-grid { display: grid; gap: 12px; margin-bottom: 14px; grid-template-columns: 1.4fr 1fr 1fr; }
@@ -132,6 +149,13 @@
   <div class="top-bar" data-joga-header data-titulo="Cockpit Vendedor"></div>
   <script src="/static/joga-header.js"></script>
 
+  <!-- Voltar / trocar de vendedor (13/12/2026: "deixar a opção de voltar para ver outros vendedores") -->
+  <div id="navVend" class="nav-vend hidden">
+    <a href="/vendedores" class="btn-voltar">← Todos os vendedores</a>
+    <label for="selVend">Ver outro vendedor</label>
+    <select id="selVend" onchange="if (this.value) location.href = '/vendedor/' + this.value"></select>
+  </div>
+
   <!-- Header perfil -->
   <div class="perfil-card">
     <h2 id="p_nome">—</h2>
@@ -167,6 +191,19 @@
     <h3>⚠ Alertas acionáveis</h3>
     <div id="alertas_lista"></div>
   </div>
+
+  <!-- Painel: clientes em risco do alerta, com o plano de ação de cada um -->
+  <div id="backdropRisco" class="backdrop" onclick="fecharRisco()"></div>
+  <aside id="riscoPanel" class="side-panel">
+    <div class="side-head">
+      <div>
+        <h2>Clientes em risco</h2>
+        <div id="risco_meta" style="font-size:.74rem;color:var(--text-dim);">—</div>
+      </div>
+      <button onclick="fecharRisco()" title="Fechar">×</button>
+    </div>
+    <div class="side-body" id="risco_body"></div>
+  </aside>
 
   <!-- Charts: venda e positivação no período escolhido, com o mesmo mês do ano anterior tracejado -->
   <div style="display:flex;align-items:center;gap:12px;margin:0 0 10px;flex-wrap:wrap">
@@ -333,6 +370,7 @@ async function loadCockpit() {
 
   renderRfm(c);
   loadAlertas();
+  loadNavVend();
   loadSerie();
   recarregarCarteira();
 }
@@ -373,9 +411,55 @@ async function loadAlertas() {
           </div>
         </div>`;
       }
+      if (a.tipo === 'at_risk' && (a.clientes || []).length) {
+        _risco = a.clientes;
+        return `<div class="alerta ${a.tipo} clicavel" onclick="abrirRisco()" title="Ver os clientes e registrar o plano de ação">
+          <div class="alerta-msg">${a.msg}</div><div class="alerta-acao">Ver os ${a.clientes.length} clientes e registrar o plano →</div></div>`;
+      }
       return `<div class="alerta ${a.tipo}"><div class="alerta-msg">${a.msg}</div></div>`;
     }).join('');
   } catch (e) { console.warn('alertas:', e); }
+}
+
+let _risco = [];
+function abrirRisco() {
+  const esc = t => String(t ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  const tot = _risco.reduce((s, c) => s + (c.perdido || 0), 0);
+  document.getElementById('risco_meta').textContent =
+    `${_risco.length} clientes · R$ ${NUM.format(Math.round(tot))} já deixaram de entrar · do maior para o menor`;
+  document.getElementById('risco_body').innerHTML = `<table><colgroup><col><col class="c-num"><col class="c-num"><col class="c-pl"></colgroup><thead><tr>
+      <th>Cliente</th><th class="num">Venda 12m</th><th class="num" title="Venda que já deixou de entrar desde o atraso">Perdido</th><th>Plano</th></tr></thead><tbody>
+    ${_risco.map(c => `<tr>
+      <td><div class="cli" onclick="abrirDrill(${Number(c.codcli)})" title="Abrir o cliente">${esc(c.cliente || '#' + c.codcli)}</div>
+        <div class="sub">${esc(c.cidade || '')}${c.uf ? '/' + esc(c.uf) : ''} · ${esc(c.telefone || 'sem telefone')}</div>
+        <div class="sub">${c.recencia_dias != null ? c.recencia_dias + ' dias sem comprar' : ''}${c.ciclo ? ' · costuma comprar a cada ' + c.ciclo + ' dias' : ''}</div></td>
+      <td class="num">R$ ${NUM.format(Math.round(c.venda_12m || 0))}</td>
+      <td class="num" style="color:var(--red)">R$ ${NUM.format(Math.round(c.perdido || 0))}</td>
+      <td id="risco_pl_${Number(c.codcli)}">…</td></tr>`).join('')}
+    </tbody></table>`;
+  document.getElementById('riscoPanel').classList.add('open');
+  document.getElementById('backdropRisco').classList.add('show');
+  if (window.PlanoCliente) PlanoCliente.resumos(_risco.map(c => c.codcli)).then(rs => {
+    _risco.forEach(c => { const el = document.getElementById('risco_pl_' + c.codcli);
+      if (el) el.innerHTML = PlanoCliente.selo(c.codcli, rs[String(c.codcli)], c.cliente); });
+  }).catch(() => {});
+}
+function fecharRisco() {
+  document.getElementById('riscoPanel').classList.remove('open');
+  document.getElementById('backdropRisco').classList.remove('show');
+}
+
+// Lista de vendedores que este usuário pode ver (vendedor não vê outros: o endpoint dá 403 e a barra some)
+async function loadNavVend() {
+  try {
+    const d = await _fetchJSON_shared('/api/vendedores?tipovend=');
+    const vs = (d.vendedores || []).filter(v => v.codusur != null && v.codusur > 0)
+      .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+    const sel = document.getElementById('selVend');
+    sel.innerHTML = vs.map(v => `<option value="${v.codusur}" ${v.codusur === CODUSUR ? 'selected' : ''}>${v.nome || ('Vendedor ' + v.codusur)}</option>`).join('');
+    if (!vs.some(v => v.codusur === CODUSUR)) sel.insertAdjacentHTML('afterbegin', '<option value="" selected>—</option>');
+    document.getElementById('navVend').classList.remove('hidden');
+  } catch (e) { /* vendedor (403) ou falha: fica sem a barra */ }
 }
 
 // Venda e positivação mês a mês no período escolhido, com o mesmo mês do ano anterior (tracejado).

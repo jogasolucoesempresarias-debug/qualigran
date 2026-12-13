@@ -104,6 +104,30 @@ país), aviso de título vencido, plano de ação, materiais no ponto de repor, 
 vendidos em 90 dias no tipo de pedra dele) e o que parou. Instala na tela inicial (PWA). Contas em `celular.py`; rotas
 `/api/celular/*`; lista e carteira são as do Comercial, com o mesmo escopo (vendedor vê a carteira dele).
 
+## Ajustes do Comercial (13/12/2026, lista do João)
+
+- **Filtro de filial no Dashboard**: no modo banco os endpoints ignoravam o `?supervisor=` (os números não
+  mudavam). Agora passam por `_rbac_sql_sup(sup)`. Até 8 filiais viram botões (`#botoesSup`); a lista de
+  filiais (`provider_sql.supervisores_map`) só traz quem vendeu nos últimos 2 anos.
+- **Período**: `static/periodo.js` ganhou "Escolher mês…" (calendário de mês + setas) em toda tela que
+  aceita "Personalizado"; vira `range:` do 1º ao último dia (o mês corrente vai até hoje).
+- **Dashboard**: clique no vendedor do Top 10 → top 10 clientes e produtos dele no período
+  (`/api/dashboard/vendedor/<cod>/top`); clique no cliente → painel do cliente com os 10 itens mais comprados.
+- **UF "EX"** = cliente do exterior no ERP: o selo mostra "Exterior" (só o texto; o valor do filtro continua EX).
+- **Receita**: período em vigor escrito no topo; siglas das UFs no mapa; nomes das 8 maiores cidades
+  quando um estado está filtrado; rótulo das barras não é mais cortado.
+- **Carteira**: chip "Sem curva" (sem compra nos 12 meses fechados, ou novo do mês) — A + B + C + Sem curva
+  = o total; "Receita perdida" em vermelho; botão de WhatsApp na lista do dia (número montado no servidor,
+  mesma regra do `/celular`: só celular; exterior com o código do país); PDF da lista com quebra de linha.
+- **Cockpit do vendedor**: voltar/trocar de vendedor no topo; o alerta "clientes em risco" abre a lista com
+  o plano de ação de cada um. "Sem vendedor" (código 0/-1) não tem mais link para cockpit.
+- **Radar**: no painel do cliente, ranking de vendedores do produto em 12 meses
+  (`/api/radar/produto/<cod>/vendedores`), marcando quem vendeu para aquele cliente.
+- **Gerencial**: "(Sem time)"/"(Sem RCA)" filtram com `time=sem`/`vendedor=sem` (antes abriam a empresa inteira).
+- **Evolução**: o seletor "Universo" (Campo/Lojas/Telemarketing, da cópia) virou "Filial".
+- **Cidades**: o extrator (`projetar.py`, fora deste repositório) grava a cidade do cliente em MAIÚSCULAS e,
+  quando a UF bate, pelo nome da tabela de municípios — o cadastro tinha "SaO PAULO", "IçARA".
+
 ## Levar uma melhoria do produto para cá
 É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
 tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.

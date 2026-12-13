@@ -644,6 +644,14 @@ def _rbac_sql():
             'supervisores': _session_supervisores()}
 
 
+def _rbac_sql_sup(sup):
+    """RBAC + o filtro de filial/time escolhido na tela (?supervisor=, só admin/viewer — ver
+    _supervisores_filtro). Sem isto o modo BD ignorava o filtro: o Dashboard não mudava ao escolher filial."""
+    if sup and session.get('role') in ('admin', 'viewer'):
+        return {'role': 'supervisor', 'codusur': None, 'supervisores': list(sup)}
+    return _rbac_sql()
+
+
 def rbac_devol_dax():
     """Fragmento RBAC pra colar em FILTER(FATURAMENTO_DEVOLUCAO, ...).
     Sem isso, devoluções vão da empresa toda → valores negativos absurdos pro vendedor."""
@@ -2171,7 +2179,7 @@ def api_dashboard_kpis():
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        resp = provider_sql.dashboard_kpis(_rbac_sql(), periodo)
+        resp = provider_sql.dashboard_kpis(_rbac_sql_sup(sup), periodo)
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -2254,7 +2262,7 @@ def api_dashboard_serie():
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':
-        rows = provider_sql.serie_mensal(_rbac_sql(), *provider_sql.periodo_sql(periodo))
+        rows = provider_sql.serie_mensal(_rbac_sql_sup(sup), *provider_sql.periodo_sql(periodo))
         resp = {'ok': True, 'rows': rows}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -2346,10 +2354,10 @@ def api_dashboard_yoy():
 
     if CONFIG['data_source'] == 'postgres':
         if periodo:
-            yoy, info = provider_sql.yoy_dashboard(_rbac_sql(), periodo)
+            yoy, info = provider_sql.yoy_dashboard(_rbac_sql_sup(sup), periodo)
             resp = {'ok': True, 'yoy': yoy, 'info': info}
         else:
-            resp = {'ok': True, 'yoy': provider_sql.yoy_dashboard(_rbac_sql())}
+            resp = {'ok': True, 'yoy': provider_sql.yoy_dashboard(_rbac_sql_sup(sup))}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -2376,7 +2384,7 @@ def api_dashboard_pareto():
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':
-        rows = provider_sql.pareto_clientes(_rbac_sql(), top)
+        rows = provider_sql.pareto_clientes(_rbac_sql_sup(sup), top)
         resp = {'ok': True, 'rows': rows, 'top': top}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -2551,6 +2559,28 @@ def api_dashboard_sazonalidade():
     ))
 
 
+@app.route('/api/dashboard/vendedor/<int:codusur>/top')
+@login_required
+def api_dashboard_vendedor_top(codusur):
+    """Dashboard → clique num vendedor do Top 10: os 10 maiores clientes e os 10 produtos mais vendidos
+    dele no período escolhido (e na filial filtrada). Mesma guarda do cockpit do vendedor."""
+    if not pode_acessar_vendedor(codusur):
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    sup = _supervisores_filtro()
+    periodo = _periodo_req('12m')
+    key = cache_key_for_user(f'dashboard:vendedor-top:{codusur}', {'supervisor': _sup_cache_key(sup),
+                                                                   'periodo': periodo})
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só no modo banco'}), 501
+    d = provider_sql.vendedor_top(codusur, periodo, 10, sup)
+    resp = {'ok': True, 'codusur': codusur, **d}
+    _cache_set(key, resp, 'dax_lista')
+    return jsonify(resp)
+
+
 @app.route('/api/dashboard/top-clientes')
 @login_required
 def api_dashboard_top_clientes():
@@ -2573,7 +2603,7 @@ def api_dashboard_top_clientes():
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        rows = provider_sql.top_clientes(_rbac_sql(), metrica, limit, periodo)
+        rows = provider_sql.top_clientes(_rbac_sql_sup(sup), metrica, limit, periodo)
         resp = {'ok': True, 'rows': rows, 'metrica': metrica}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -4140,25 +4170,34 @@ def _filtrar_carteira(clientes, args, vendedor_forcado=None):
     if cidade:
         cidades_set = {c.strip().upper() for c in cidade.split(',') if c.strip()}
         filtrados = [c for c in filtrados if (c.get('cidade') or '').upper() in cidades_set]
+    # 'sem' = o grupo "(Sem time)"/"(Sem RCA)" do Gerencial (cliente sem código): antes a lista abria
+    # SEM filtro e mostrava a empresa inteira (13/12/2026: "6 na carteira, abre muito mais")
     if vendedor is not None and vendedor != '':
-        try:
-            vu = int(vendedor)
-            filtrados = [c for c in filtrados if c['codusur'] == vu]
-        except (TypeError, ValueError):
-            pass
+        if str(vendedor) == 'sem':
+            filtrados = [c for c in filtrados if c.get('codusur') is None]
+        else:
+            try:
+                vu = int(vendedor)
+                filtrados = [c for c in filtrados if c['codusur'] == vu]
+            except (TypeError, ValueError):
+                pass
     if time is not None and time != '':
-        try:
-            tu = int(time)
-            filtrados = [c for c in filtrados if c.get('codsupervisor') == tu]
-        except (TypeError, ValueError):
-            pass
+        if str(time) == 'sem':
+            filtrados = [c for c in filtrados if c.get('codsupervisor') is None]
+        else:
+            try:
+                tu = int(time)
+                filtrados = [c for c in filtrados if c.get('codsupervisor') == tu]
+            except (TypeError, ValueError):
+                pass
     if segmento:
         segs = {s.strip() for s in segmento.split(',') if s.strip()}
         filtrados = [c for c in filtrados if c['segmento'] in segs]
     classe = args.get('classe')
     if classe:
         cls = {s.strip().upper() for s in classe.split(',') if s.strip()}
-        filtrados = [c for c in filtrados if c.get('classe_abc') in cls]
+        # SEM = sem curva ABC: não comprou nos 12 meses fechados (perdido) ou é novo do mês
+        filtrados = [c for c in filtrados if (c.get('classe_abc') or 'SEM') in cls]
     if status_filtro:
         sts = {s.strip() for s in status_filtro.split(',') if s.strip()}
         filtrados = [c for c in filtrados if c[status_key] in sts]
@@ -4394,6 +4433,15 @@ def api_carteira_proximo_pedido():
     # o retorno de hoje sobe para o TOPO, o resto mantém a ordem escolhida
     resp['rows'] = sorted(({**r, 'plano': resumos.get(r['codcli']) or vazio} for r in resp['rows']),
                           key=lambda r: not r['plano']['destaque'])
+    # WhatsApp do cadastro (só celular; exterior com o código do país) — botão ao lado do Plano
+    try:
+        import celular as _cel
+        with provider_sql.analytics_conn() as _c:
+            zaps = _cel.whatsapps(_c.cursor(), [r['codcli'] for r in resp['rows']])
+        for r in resp['rows']:
+            r['whatsapp'] = zaps.get(r['codcli'])
+    except Exception as e:   # sem a tabela de pessoas (outra base): a lista segue sem o botão
+        print(f'[proximo-pedido] whatsapp indisponível ({e}).')
 
     # Cards (acima da tabela): universo de VENCIDOS — independente da janela selecionada,
     # mas respeitando filtros geo (time/vendedor/uf/cidade/busca). Reusa _filtrar_carteira
@@ -5227,7 +5275,18 @@ def _gerar_pdf_proximo_pedido(filtrados, filtros_resumo=''):
     story.append(Spacer(1, 0.3*cm))
 
     STATUS_PT = rfm.STATUS_CICLO_PT   # No prazo · Atenção (1–2× o ciclo) · Atrasado · Parou
-    header = ['Cliente', 'Cidade/UF', 'Telefone', 'Últ.compra', 'Ciclo', 'Previsão', 'Atraso', 'Status', 'Venda 12m', 'Rec. perdida acum.']
+    # (13/12/2026, "acertar o layout do relatório") texto longo (cliente, cidade, dois telefones) agora
+    # quebra linha dentro da célula em vez de invadir a coluna do lado; datas em dd/mm/aa.
+    cel = ParagraphStyle('cel', parent=styles['Normal'], fontSize=7, leading=8.4)
+    from xml.sax.saxutils import escape as _esc
+    def _p(txt):
+        return Paragraph(_esc(str(txt or '—')), cel)
+    def _dt(iso):
+        return f"{iso[8:10]}/{iso[5:7]}/{iso[2:4]}" if iso and len(iso) >= 10 else '—'
+    def _fones(t):
+        partes = [x.strip() for x in re.split(r'\s{2,}|[;/,]|\s(?=\(?\d{2}\)?\s?\d{4,5}-?\d{4})', t or '') if x.strip()]
+        return '<br/>'.join(_esc(x) for x in partes) or '—'
+    header = ['Cliente', 'Cidade/UF', 'Telefone', 'Últ. compra', 'Ciclo', 'Previsão', 'Atraso', 'Status', 'Venda 12m', 'Rec. perdida acum.']
     data = [header]
     for c in filtrados:
         venda = c.get('venda_12m') or 0
@@ -5235,18 +5294,19 @@ def _gerar_pdf_proximo_pedido(filtrados, filtros_resumo=''):
         da = c.get('dias_atraso')
         atraso_txt = 'hoje' if da == 0 else (f"{da}d" if da is not None else '—')
         data.append([
-            (c.get('cliente') or '')[:38],
-            f"{(c.get('cidade') or '')[:16]}/{c.get('uf') or ''}",
-            c.get('telefone') or '—',
-            c.get('ultima_compra') or '—',
+            _p(c.get('cliente')),
+            _p(f"{(c.get('cidade') or '').strip()}/{c.get('uf') or ''}"),
+            Paragraph(_fones(c.get('telefone')), cel),
+            _dt(c.get('ultima_compra')),
             f"{c.get('ciclo_pessoal') or ''}d",
-            c.get('proximo_pedido_previsto') or '—',
+            _dt(c.get('proximo_pedido_previsto')),
             atraso_txt,
             STATUS_PT.get(c.get('status_personalizada') or '', c.get('status_personalizada') or ''),
             f"R$ {venda:,.0f}".replace(',', '.'),
             f"R$ {risco:,.0f}".replace(',', '.'),
         ])
-    tbl = Table(data, repeatRows=1, colWidths=[5.6*cm, 3*cm, 2.9*cm, 2*cm, 1.2*cm, 2*cm, 1.5*cm, 1.9*cm, 2.3*cm, 2.4*cm])
+    # 27,3 cm úteis no A4 deitado
+    tbl = Table(data, repeatRows=1, colWidths=[7.2*cm, 3.6*cm, 3.0*cm, 1.6*cm, 1.1*cm, 1.6*cm, 1.3*cm, 1.7*cm, 2.3*cm, 2.4*cm])
     tbl.setStyle(TableStyle([
         ('BACKGROUND', (0,0), (-1,0), colors.HexColor('#1e293b')),
         ('TEXTCOLOR',  (0,0), (-1,0), colors.white),
@@ -5291,10 +5351,20 @@ def api_carteira_proximo_pedido_pdf():
                  'sort': 'proximo_pedido', 'dir': 'asc'})
     filtrados = _filtrar_carteira(elegiveis, args)['rows']
 
-    parts = [f"Janela: {janela}"]
-    for k, lbl in (('time', 'Time'), ('vendedor', 'Vendedor'), ('uf', 'UF'), ('busca', 'Busca')):
-        if request.args.get(k):
-            parts.append(f"{lbl}: {request.args.get(k)}")
+    JANELAS_PT = {'hoje': 'A ligar hoje', 'proximos7': 'A ligar nos próximos 7 dias',
+                  'vencido15': 'Vencidos (até 15 dias)'}
+    def _nomes_por_codigo(valor, mapa):
+        return '+'.join((mapa.get(c.strip()) or {}).get('nome') or c.strip() for c in str(valor).split(',') if c.strip())
+    parts = [JANELAS_PT.get(janela, janela)]
+    for k, lbl in (('time', 'Filial'), ('vendedor', 'Vendedor'), ('uf', 'UF'), ('busca', 'Busca')):
+        v = request.args.get(k)
+        if not v:
+            continue
+        if k == 'time':
+            v = _nomes_por_codigo(v, _carregar_supervisores_map())
+        elif k == 'vendedor':
+            v = _nomes_por_codigo(v, _carregar_vendedores_map())
+        parts.append(f"{lbl}: {v}")
     pdf = _gerar_pdf_proximo_pedido(filtrados, ' · '.join(parts))
     from flask import Response
     return Response(pdf, mimetype='application/pdf', headers={
@@ -7127,7 +7197,15 @@ def api_vendedor_alertas(codusur):
             'count': len(at_risk),
             'lucro_perdido_total': lucro_perdido_total,
             'lucro_mensal_total': lucro_mensal_total,
-            'msg': f"{len(at_risk)} clientes At Risk valem R$ {_br(lucro_mensal_total)}/mês {rotulo}{acum} — ligue.",
+            'msg': f"{len(at_risk)} clientes em risco valem R$ {_br(lucro_mensal_total)}/mês {rotulo}{acum} — ligue.",
+            # a lista vai junto: o alerta abre o painel com cada cliente e o plano de ação (13/12/2026)
+            'clientes': [
+                {'codcli': c['codcli'], 'cliente': c.get('cliente'), 'cidade': c.get('cidade'), 'uf': c.get('uf'),
+                 'telefone': c.get('telefone'), 'ultima_compra': c.get('ultima_compra'),
+                 'recencia_dias': c.get('recencia_dias'), 'ciclo': c.get('ciclo_pessoal'),
+                 'venda_12m': c.get('venda_12m'), 'perdido': c.get(perdido)}
+                for c in sorted(at_risk, key=lambda c: c.get(perdido) or 0, reverse=True)
+            ],
         })
     if champions:
         alertas.append({
@@ -7137,7 +7215,7 @@ def api_vendedor_alertas(codusur):
                  'lucro_12m': c.get(base), 'recencia_dias': c.get('recencia_dias')}
                 for c in champions
             ],
-            'msg': f"Top {len(champions)} Champions da sua carteira — não deixe escapar.",
+            'msg': f"Seus {len(champions)} maiores Campeões — não deixe escapar.",
         })
 
     return jsonify({'ok': True, 'alertas': alertas})
@@ -7323,7 +7401,8 @@ def api_categorias():
         cod = None
         if session.get('role') not in ('admin', 'viewer'):
             cod = {c['codcli'] for c in _carteira_no_escopo() if c.get('codcli') is not None}
-        rows = provider_sql.categorias_dados({'role': 'admin'}, codclis=cod, periodo=periodo)
+        rows = provider_sql.categorias_dados(_rbac_sql_sup(sup) if cod is None else {'role': 'admin'},
+                                            codclis=cod, periodo=periodo)
     else:
         # Carteira por CADASTRO: admin agrega tudo (+ override ?supervisor= do dashboard);
         # supervisor/vendedor restringem aos codclis do cadastro (sem RBAC de venda).
@@ -7399,7 +7478,7 @@ def api_categoria_clientes(codepto):
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        rows = provider_sql.categoria_clientes(codepto, limit, _rbac_sql())
+        rows = provider_sql.categoria_clientes(codepto, limit, _rbac_sql_sup(sup))
         resp = {'ok': True, 'codepto': codepto, 'rows': rows}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -9373,6 +9452,28 @@ def api_radar_produto_pdf(codprod):
         mimetype='application/pdf',
         headers={'Content-Disposition': _content_disposition(nome)},
     )
+
+
+@app.route('/api/radar/produto/<int:codprod>/vendedores')
+@login_required
+def api_radar_produto_vendedores(codprod):
+    """Radar: ranking de vendedores do produto (12m). Vendedor não vê ranking (igual à tela Vendedores);
+    filial/supervisor vê o seu escopo. ?codcli= marca quem vendeu o produto para esse cliente."""
+    if session.get('role') == 'vendedor':
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    try:
+        codcli = int(request.args.get('codcli')) if request.args.get('codcli') else None
+    except ValueError:
+        codcli = None
+    key = cache_key_for_user(f'radar:produto-vendedores:{codprod}', {'codcli': codcli or '-'})
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só no modo banco'}), 501
+    resp = {'ok': True, 'rows': provider_sql.radar_produto_vendedores(codprod, _rbac_sql(), codcli)}
+    _cache_set(key, resp, 'dax_lista')
+    return jsonify(resp)
 
 
 @app.route('/api/radar/produto/<int:codprod>/cliente/<int:codcli>/serie')

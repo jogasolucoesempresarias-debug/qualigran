@@ -252,7 +252,11 @@ async function loadFornecedores() {
   });
 }
 
+let _nomesVend = {};
 async function abrirDrillCategoria(codepto, nome) {
+  if (!Object.keys(_nomesVend).length) {
+    try { _nomesVend = (await fetchJSON('/api/_internal/vendedores-map')).vendedores || {}; } catch (e) {}
+  }
   document.getElementById('drill_titulo').textContent = nome || 'Categoria';
   document.getElementById('drill_meta').textContent = `Top 30 clientes · CODEPTO=${codepto}`;
   document.getElementById('drill_body').innerHTML = '<div style="color:var(--text-dim)">Carregando...</div>';
@@ -267,11 +271,12 @@ async function abrirDrillCategoria(codepto, nome) {
         <div style="display:flex;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--border);">
           <div>
             <div style="font-weight:600;font-size:0.84rem;">${r.CLIENTE || ('Cliente #'+r.CODCLI)}</div>
-            <div style="font-size:0.72rem;color:var(--text-dim);">RCA ${r.CODUSUR || '—'} · ${r.UF || '—'}</div>
+            <div style="font-size:0.72rem;color:var(--text-dim);">${(_nomesVend[String(r.CODUSUR)] || {}).nome || ('Vendedor ' + (r.CODUSUR || '—'))} · ${r.UF === 'EX' ? 'Exterior' : (r.UF || '—')}</div>
           </div>
           <div style="text-align:right;font-family:'JetBrains Mono',monospace;font-size:0.82rem;">
-            ${BRL.format(r.VendaCat || 0)}<br>
-            <span style="color:var(--green);">lucro ${BRL.format(r.LucroCat || 0)}</span>
+            ${BRL.format(r.VendaCat || 0)}
+            <!-- base sem custo: o "lucro" seria a própria venda (13/12/2026, "não é lucro ali") -->
+            <span class="so-custo"><br><span style="color:var(--green);">lucro ${BRL.format(r.LucroCat || 0)}</span></span>
           </div>
         </div>
       `).join('')}

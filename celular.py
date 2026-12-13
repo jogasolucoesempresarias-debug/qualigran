@@ -106,14 +106,34 @@ def numeros_fone(valor, ddd=None):
     return out
 
 
+_COLS_CONTATO = """celular_pess, celular2_pess, celular3_pess, fone_pess, fone2_pess, fone3_pess,
+                   email_pess, mun_pess, uf_pess, nom_pais"""
+
+
 def contato(cur, codcli):
     """{'ligar', 'whatsapp', 'email', 'cidade'} do cadastro do ERP. WhatsApp só de celular (fixo não vira WhatsApp)."""
-    cur.execute("""SELECT celular_pess, celular2_pess, celular3_pess, fone_pess, fone2_pess, fone3_pess,
-                          email_pess, mun_pess, uf_pess, nom_pais
-                   FROM redsis_pessoas WHERE cod_pess = %s""", (codcli,))
+    cur.execute(f"SELECT {_COLS_CONTATO} FROM redsis_pessoas WHERE cod_pess = %s", (codcli,))
     r = cur.fetchone()
     if not r:
         return {'ligar': None, 'whatsapp': None, 'email': None, 'cidade': None, 'exterior': False}  # noqa
+    return _contato_linha(r)
+
+
+def whatsapps(cur, codclis):
+    """{codcli: número internacional do WhatsApp} de vários clientes numa consulta (botão na lista do desktop)."""
+    ids = [int(c) for c in codclis if c is not None]
+    if not ids:
+        return {}
+    cur.execute(f"SELECT cod_pess, {_COLS_CONTATO} FROM redsis_pessoas WHERE cod_pess = ANY(%s)", (ids,))
+    out = {}
+    for cod, *r in cur.fetchall():
+        z = _contato_linha(r)['whatsapp']
+        if z:
+            out[cod] = z
+    return out
+
+
+def _contato_linha(r):
     *fones, email, mun, uf, pais = r
     exterior = (uf or '').strip().upper() == 'EX'
     if exterior:

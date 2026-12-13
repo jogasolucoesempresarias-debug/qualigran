@@ -39,6 +39,10 @@
             <h3>Top departamentos (12m)</h3>
             <div id="drill_categorias" style="font-size:0.82rem;"></div>
           </section>
+          <section>
+            <h3>10 itens mais comprados (12m)</h3>
+            <div id="drill_produtos" style="font-size:0.82rem;"></div>
+          </section>
         </div>
       </aside>
     `;
@@ -60,6 +64,22 @@
     document.getElementById('drill_meta').textContent = '';
     document.getElementById('drill_kv').innerHTML = '';
     document.getElementById('drill_categorias').innerHTML = '';
+    document.getElementById('drill_produtos').innerHTML = '<div style="color:var(--text-dim);">Carregando…</div>';
+    // itens do cliente (o mesmo endpoint do Próximo Pedido; guarda de escopo lá)
+    fetch('/api/carteira/cliente/' + codcli + '/produtos?limit=10', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : { produtos: [] })
+      .then(j => {
+        const el = document.getElementById('drill_produtos');
+        const ps = j.produtos || [];
+        const qt = v => Number(v || 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+        el.innerHTML = ps.map((p, i) => `
+          <div style="display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--border);">
+            <span><span style="color:var(--text-dim);">${i + 1}.</span> ${p.descricao}
+              <span style="color:var(--text-dim);font-size:0.72rem;"> · ${qt(p.qt_12m)} m²</span></span>
+            <span style="font-family:'JetBrains Mono',monospace;white-space:nowrap;">${BRL.format(p.venda_12m || 0)}</span>
+          </div>`).join('') || '<div style="color:var(--text-dim);">Sem compras em 12 meses.</div>';
+      })
+      .catch(() => { document.getElementById('drill_produtos').innerHTML = ''; });
     document.getElementById('drillPanel').classList.add('open');
     document.getElementById('backdrop').classList.add('show');
 

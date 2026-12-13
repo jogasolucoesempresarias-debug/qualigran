@@ -382,8 +382,8 @@ function _paramsFaixa(lo, hi) {
   const params = new URLSearchParams();
   if (lo != null) params.set('dias_min', lo);
   if (hi != null) params.set('dias_max', hi);
-  if (_scope.level === 'time' && _scope.id != null) params.set('time', _scope.id);
-  if (_scope.level === 'vendedor' && _scope.id != null) params.set('vendedor', _scope.id);
+  if (_scope.level === 'time') params.set('time', _scope.id != null ? _scope.id : 'sem');
+  if (_scope.level === 'vendedor') params.set('vendedor', _scope.id != null ? _scope.id : 'sem');
   return params;
 }
 

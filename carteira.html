@@ -201,6 +201,10 @@
   .badge.b-atencao { background: rgba(var(--orange-rgb), .15); color: var(--orange); }
   .badge.b-urgente { background: rgba(var(--red-rgb), .15); color: var(--red); }
   .pp-row:hover { background: var(--surface2, rgba(255,255,255,.03)); }
+  .pp-acoes { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+  .pp-zap { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: .72rem; font-weight: 600; white-space: nowrap;
+    background: rgba(37,211,102,.12); color: #25d366; border: 1px solid rgba(37,211,102,.4); text-decoration: none; }
+  .pp-zap:hover { background: rgba(37,211,102,.22); }
   /* retorno agendado para hoje (ou atrasado) — o vendedor marcou a volta: fica no topo, destacado */
   .pp-row.pp-retorno { background: rgba(251,146,60,.08); box-shadow: inset 3px 0 0 var(--orange); }
   .pp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -268,7 +272,7 @@
     <div class="bloco-titulo">
       Filtros &amp; Visão geral
       <span id="filtros-ativos" style="color:var(--accent);font-size:0.7rem;text-transform:none;letter-spacing:0;"></span>
-      <span style="flex:0;font-weight:400;text-transform:none;letter-spacing:0;font-size:0.74rem;color:var(--text-dim);">Total ativos (24m): <span id="total_clientes" style="color:var(--text);font-weight:600;">—</span></span>
+      <span style="flex:0;white-space:nowrap;font-weight:400;text-transform:none;letter-spacing:0;font-size:0.74rem;color:var(--text-dim);"><span title="Clientes que compraram nos últimos 24 meses, com os filtros aplicados. A curva ABC olha só os 12 meses fechados: quem não comprou nesse prazo fica em &quot;Sem curva&quot; — por isso A + B + C dá menos que o total.">Clientes (24m):</span> <span id="total_clientes" style="color:var(--text);font-weight:600;">—</span></span>
     </div>
     <div class="bloco-grid">
       <div>
@@ -297,7 +301,7 @@
           </div>
           <div class="ff grow">
             <label>Busca (cliente, cidade, código, vendedor, time)</label>
-            <input type="text" id="filt_busca" oninput="debouncedFilter()" placeholder="ex: padaria, ilheus, 12345, joao, 1519, time rj">
+            <input type="text" id="filt_busca" oninput="debouncedFilter()" placeholder="ex: marmoraria, guarulhos, 12345, nome do vendedor">
           </div>
           <div class="ff">
             <label>Dias s/ comprar (mín.)</label>
@@ -335,6 +339,7 @@
               <span class="chip" data-val="A" onclick="toggleChip('classe', this)">A</span>
               <span class="chip" data-val="B" onclick="toggleChip('classe', this)">B</span>
               <span class="chip" data-val="C" onclick="toggleChip('classe', this)">C</span>
+              <span class="chip" data-val="SEM" onclick="toggleChip('classe', this)" title="Sem curva: cliente que não comprou nos 12 meses fechados (quase todos Perdidos) ou que é novo do mês. A + B + C + Sem curva = o total.">Sem curva</span>
             </div>
           </div>
           <!-- CSV e PDF são um PAR à direita da linha do Segmento: a 1ª linha de filtros já não os
@@ -590,10 +595,19 @@ function drawChart(id, cfg) {
 
 // fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
 
+let _meNome = '';   // nome de quem está logado: vai na saudação do WhatsApp
 async function loadMe() {
   try {
     const j = await fetchJSON('/api/me');
+    _meNome = (j && j.nome) || '';
   } catch (e) {}
+}
+// botão de WhatsApp da linha (13/12/2026): número do cadastro do ERP, só celular (o servidor monta)
+function botaoZap(c) {
+  if (!c.whatsapp) return '';
+  const msg = encodeURIComponent(_meNome ? `Olá! Aqui é ${_meNome}, da Qualigran.` : 'Olá! Aqui é da Qualigran.');
+  return `<a class="pp-zap" href="https://wa.me/${c.whatsapp}?text=${msg}" target="_blank" rel="noopener"
+     onclick="event.stopPropagation()" title="Chamar no WhatsApp (+${c.whatsapp})">💬 WhatsApp</a>`;
 }
 
 async function loadVendedores() {
@@ -1261,7 +1275,7 @@ function renderPpCards(c) {
     { l: 'A ligar hoje', v: NUM.format(c.hoje || 0), cor: 'var(--orange)', jan: 'hoje' },
     { l: 'Próximos 7 dias', v: NUM.format(c.proximos7 || 0), cor: 'var(--accent)', jan: 'proximos7' },
     { l: 'Vencido +15 dias', v: NUM.format(c.vencido15 || 0), cor: 'var(--red)', jan: 'vencido15' },
-    { l: 'Receita perdida acumulada', v: BRL.format(c.receita_risco || 0), cor: 'var(--green)' },
+    { l: 'Receita perdida acumulada', v: BRL.format(c.receita_risco || 0), cor: 'var(--red)' },   // é perda: vermelho (13/12/2026)
   ];
   // Plano de ação (CRM leve): quantos da janela já receberam tratativa — clique = só os SEM tratativa
   if (c.na_janela != null) cards.push({ l: 'Com tratativa', v: `${NUM.format(c.com_tratativa || 0)} de ${NUM.format(c.na_janela)}`,
@@ -1282,7 +1296,7 @@ function renderPpCards(c) {
     html += `<div class="pp-card pp-click" style="grid-column:span 2;" title="Ver este cliente" onclick="irParaCliente(${op.codcli})">
       <div class="l">🎯 Maior oportunidade</div>
       <div class="v" style="font-size:1rem;line-height:1.2;">${op.cliente || ('#' + op.codcli)}</div>
-      <div style="font-size:.78rem;color:var(--green);font-family:'JetBrains Mono',monospace;margin-top:2px;">${BRL.format(op.receita_risco || 0)} em risco</div>
+      <div style="font-size:.78rem;color:var(--red);font-family:'JetBrains Mono',monospace;margin-top:2px;">${BRL.format(op.receita_risco || 0)} em risco</div>
     </div>`;
   }
   document.getElementById('ppCards').innerHTML = html;
@@ -1352,7 +1366,7 @@ function renderProximo() {
       <td>${atrasoTxt}</td>
       <td>${BRL.format(c.venda_12m || 0)}</td>
       <td>${BRL.format(c.receita_perdida_proj || 0)}</td>
-      <td>${window.PlanoCliente ? PlanoCliente.selo(c.codcli, pl, c.cliente) : ''}</td>
+      <td><div class="pp-acoes">${window.PlanoCliente ? PlanoCliente.selo(c.codcli, pl, c.cliente) : ''}${botaoZap(c)}</div></td>
     </tr>`;
   }).join('');
 }

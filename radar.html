@@ -145,7 +145,7 @@
     <div class="filtros-card">
       <div class="busca-wrap">
         <label class="ff" style="margin-bottom:4px;display:block;">Buscar produto (nome ou código)</label>
-        <input id="busca" placeholder="ex: detergente, sabão, 42253…" autocomplete="off"
+        <input id="busca" placeholder="ex: branco zeus, preto são gabriel, 39…" autocomplete="off"
                oninput="onBuscaInput()" onkeydown="onBuscaKey(event)" onblur="setTimeout(fecharBusca,150)">
         <div id="buscaDrop" class="busca-drop"></div>
       </div>
@@ -883,10 +883,37 @@ async function abrirDrill(codcli) {
   body.innerHTML = '<div style="color:var(--text-dim);font-size:0.85rem">Carregando histórico…</div>';
   try {
     const d = await fetchJSON(`/api/radar/produto/${window._codprodAtual}/cliente/${codcli}/serie`);
-    body.innerHTML = drillHTML(r, d.rows || []);
+    body.innerHTML = drillHTML(r, d.rows || []) + '<div id="drill_rank"></div>';
+    rankingVendedores(codcli);
   } catch (e) {
     body.innerHTML = '<div style="color:var(--red)">Erro ao carregar histórico.</div>';
   }
+}
+
+// Ranking de vendedores DESTE produto (12m) — quem mais vende e para quantos clientes; o vendedor que
+// atendeu este cliente no produto fica marcado (13/12/2026). Vendedor logado não vê ranking (403).
+async function rankingVendedores(codcli) {
+  const el = document.getElementById('drill_rank');
+  if (!el) return;
+  try {
+    const r = await fetch(`/api/radar/produto/${window._codprodAtual}/vendedores?codcli=${codcli}`, { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const rows = ((await r.json()).rows || []).slice(0, 15);
+    if (!rows.length) return;
+    const max = Math.max(...rows.map(x => x.venda));
+    el.innerHTML = `<div style="font-size:0.7rem;color:var(--text-dim);text-transform:uppercase;margin:18px 0 8px">Ranking de vendedores deste produto (12 meses)</div>
+      <table style="width:100%;border-collapse:collapse;font-size:0.8rem;table-layout:fixed">
+        <colgroup><col style="width:26px"><col><col style="width:58px"><col style="width:104px"></colgroup>
+        <thead><tr style="color:var(--text-dim);font-size:0.64rem;text-transform:uppercase">
+          <th style="text-align:left;padding:4px">#</th><th style="text-align:left;padding:4px">Vendedor</th>
+          <th style="text-align:right;padding:4px">Clientes</th><th style="text-align:right;padding:4px">Venda</th></tr></thead>
+        <tbody>${rows.map((v, i) => `<tr style="border-top:1px solid var(--border);${v.vendeu_ao_cliente ? 'background:rgba(var(--accent-rgb),.10)' : ''}">
+          <td style="padding:6px 4px;color:var(--text-dim)">${i + 1}</td>
+          <td style="padding:6px 4px;overflow-wrap:anywhere">${v.nome}${v.vendeu_ao_cliente ? ' <span style="color:var(--accent);font-size:0.7rem;font-weight:600">· vendeu para este cliente</span>' : ''}
+            <div style="height:3px;background:var(--surface2);border-radius:2px;margin-top:4px"><div style="height:3px;width:${v.venda / max * 100}%;background:var(--accent);border-radius:2px"></div></div></td>
+          <td style="padding:6px 4px;text-align:right;font-family:'JetBrains Mono',monospace">${NUM.format(v.clientes)}</td>
+          <td style="padding:6px 4px;text-align:right;font-family:'JetBrains Mono',monospace;white-space:nowrap">${BRL.format(v.venda)}</td></tr>`).join('')}</tbody></table>`;
+  } catch (e) { /* sem ranking: o painel segue só com o histórico */ }
 }
 
 function drillHTML(r, serie) {

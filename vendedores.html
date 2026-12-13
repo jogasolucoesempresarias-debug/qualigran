@@ -312,7 +312,8 @@ function renderTabela(rows) {
     return `
       <tr style="background-image:linear-gradient(90deg, ${cor} 0%, ${cor} ${Math.round(ratio*100)}%, transparent ${Math.round(ratio*100)}%, transparent 100%);">
         <td><strong>${v.rank}</strong></td>
-        <td><a href="/vendedor/${v.codusur}">${v.nome}</a></td>
+        <td>${v.codusur > 0 ? `<a href="/vendedor/${v.codusur}">${v.nome}</a>`
+          : `<span title="Venda lançada no ERP sem vendedor — não tem cockpit">${v.nome}</span>`}</td>
         <td><span class="badge">${v.tipo || '—'}</span></td>
         <td><span style="font-size:0.74rem;color:var(--text-dim);">${(_supMap[String(v.codsupervisor)] && _supMap[String(v.codsupervisor)].nome) || (v.codsupervisor ? 'Sup ' + v.codsupervisor : '—')}</span></td>
         <td>${v.estado || '—'}</td>

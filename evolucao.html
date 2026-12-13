@@ -88,10 +88,11 @@
   <script src="/static/joga-header.js"></script>
 
   <div class="controls">
-    <span class="ctrl-label">Universo</span>
-    <select id="selUniverso" onchange="setFiltro('universo', this.value)">
-      <option value="">Todos</option><option value="campo">Campo</option>
-      <option value="lojas">Lojas</option><option value="telemarketing">Telemarketing</option>
+    <!-- (13/12/2026, pedido do João) o "Universo" Campo/Lojas/Telemarketing veio da cópia: aqui todo
+         vendedor é do mesmo tipo e só aparecia "Campo". No lugar, a filial — o mesmo que abrir o time. -->
+    <span class="ctrl-label">Filial</span>
+    <select id="selFilial" onchange="this.value ? irTime(this.value) : irEmpresa()">
+      <option value="">Todas</option>
     </select>
     <span class="ctrl-label" style="margin-left:10px">Comparar</span>
     <div style="display:flex;gap:6px">
@@ -124,11 +125,11 @@
     <h3 id="tituloTabela">Times — antes × depois</h3>
     <div class="table-scroll"><table>
       <thead>
-        <tr class="grp"><th></th><th></th>
+        <tr class="grp"><th></th>
           <th colspan="3" class="num">Cobertura</th><th colspan="3" class="num">% da base em risco</th>
           <th colspan="2" class="num" id="thSaldo">Saldo de recuperação / mês</th></tr>
         <tr>
-          <th id="thNome">Time</th><th>Universo</th>
+          <th id="thNome">Time</th>
           <th class="num thA">Antes</th><th class="num thD">Depois</th><th class="num">Δ</th>
           <th class="num thA">Antes</th><th class="num thD">Depois</th><th class="num">Δ</th>
           <th class="num thA" title="Recuperados (risco + perdida) − entraram em risco (no período, a média por mês). Positivo = recuperou mais do que perdeu">Antes</th>
@@ -244,7 +245,7 @@ function antesTxt() {
 }
 
 function render() {
-  document.getElementById('selUniverso').value = F.universo;
+  document.getElementById('selFilial').value = F.supervisor;
   const p = antesTxt();
   document.getElementById('regua').innerHTML =
     `<b>Cobertura</b> = % da carteira ativa (clientes cadastrados no vendedor que compraram em 365 dias) que comprou nos últimos 60 dias, no fim de cada mês — a mesma régua do Gerencial e da Performance · ` +
@@ -404,7 +405,7 @@ function linhaTabela(r, drill) {
   const acao = id == null ? '' : (vend ? `onclick="irVendedor(${Number(id)})"` : (drill ? `onclick="irTime(${Number(id)})"` : ''));
   const sel = vend && String(id) === F.vendedor;
   return `<tr class="${acao ? 'click' : ''}" ${acao} ${sel ? 'style="background:rgba(var(--accent-rgb),.10);font-weight:600"' : ''}>
-    <td>${esc(r.nome)}</td><td class="small">${esc(r.universo || '—')}</td>
+    <td>${esc(r.nome)}</td>
     <td class="num">${PCT(cp.a.cobertura)}</td><td class="num">${PCT(cp.d.cobertura)}</td>
     <td class="num ${cls(cp.dCob, true)}">${PP(cp.dCob)}</td>
     <td class="num">${PCT(cp.a.pct_risco)}</td><td class="num">${PCT(cp.d.pct_risco)}</td>
@@ -420,7 +421,7 @@ function renderTabela() {
   document.getElementById('thNome').textContent = drill ? 'Vendedor' : 'Time';
   const linhas = drill ? _d.rcas : _d.times;
   document.getElementById('tabBody').innerHTML = linhas.length ? linhas.map(r => linhaTabela(r, !drill)).join('')
-    : '<tr><td colspan="10" class="small" style="text-align:center;padding:18px">Nenhum grupo neste filtro.</td></tr>';
+    : '<tr><td colspan="9" class="small" style="text-align:center;padding:18px">Nenhum grupo neste filtro.</td></tr>';
   document.getElementById('avisoTabela').innerHTML = drill
     ? 'Clique num vendedor para ver os gráficos e os cards dele (clique de novo para voltar ao time). A carteira é a do cadastro dele; base pequena oscila muito de um mês para o outro.'
     : 'Clique num time para ver os vendedores. Na linha "Sem time" ficam os clientes de código fictício ou sem supervisor.';
@@ -435,6 +436,15 @@ function renderAvisos() {
     `<br><br><b>Comparação "usa × não usa" fora da tela por enquanto.</b> Um usuário com acesso a quase todas as áreas marcava todos os times como "usa", então a comparação não media nada. O uso continua sendo gravado todo mês, e a comparação volta quando a classificação for corrigida.`;
 }
 
+(async () => {   // filiais do seletor (as mesmas do Dashboard)
+  try {
+    const j = await fetchJSON('/api/_internal/supervisores-map');
+    const sel = document.getElementById('selFilial');
+    Object.entries(j.supervisores || {}).sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
+      .forEach(([cod, v]) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(cod)}">${esc(v.nome || cod)}</option>`));
+    sel.value = F.supervisor;
+  } catch (e) { /* sem a lista: o seletor fica só com "Todas" */ }
+})();
 carregar();
 </script>
 </body>
