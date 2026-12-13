@@ -24,8 +24,11 @@
   <div class="filtros">
     <div><label>Filial</label><select id="fFilial"><option value="">Todas</option></select></div>
     <div><label>Vendedor</label><select id="fVend"><option value="">Todos</option></select></div>
+    <div><label>Cliente</label><input type="search" id="fCliente" placeholder="Digite o nome…" autocomplete="off"></div>
+    <div><label>Forma de cobrança</label><select id="fCobr"><option value="">Todas</option></select></div>
     <div><label>Devedores</label>
       <div class="seg" id="segDev"><button data-f="todos" class="on">Todos</button><button data-f="comprando">Ainda comprando</button><button data-f="perda">180+ dias</button></div></div>
+    <button class="btn limpar" id="btnLimpar" type="button">Limpar filtros</button>
   </div>
 
   <div id="loader" class="loader"><img src="/static/joga-loader.svg" width="64" height="64" alt="">Carregando…</div>
@@ -39,7 +42,7 @@
         <div class="nota">Dias de atraso contados do vencimento. 180+ dias = provável perda: a decisão de baixar é do financeiro.</div>
       </div>
       <div class="card c8">
-        <h3>Devedores <span class="dim mono" id="devTot"></span></h3>
+        <h3><span id="devTit">Devedores</span> <span class="dim mono" id="devTot"></span></h3>
         <div class="leitura" id="leDev"></div>
         <div class="tab-wrap" id="tDev" style="max-height:430px"></div>
       </div>
@@ -64,7 +67,8 @@ function kpis() {
     k(x.perda > 0 ? 'verm' : '', 'Provável perda', FIN.curto(x.perda), `atraso acima de 180 dias · ${FIN.pct(x.carteira ? x.perda / x.carteira : null)} da carteira`) +
     k('', 'Prazo médio de recebimento', x.pmr == null ? '—' : `${FIN.num(x.pmr)} dias`, 'da emissão ao pagamento, ponderado por valor (12 meses)') +
     k(x.atraso_medio > 5 ? 'amar' : 'verde', 'Atraso médio', x.atraso_medio == null ? '—' : `${x.atraso_medio.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} dias`, `${FIN.pct(x.pct_em_dia)} do recebido veio em dia (até 3 dias)`) +
-    k(x.comprando_devendo ? 'verm' : '', 'Comprando e devendo', FIN.num(x.comprando_devendo), `clientes com atraso que compraram nos últimos 90 dias · ${FIN.curto(x.comprando_devendo_valor)} vencido`);
+    k(x.comprando_devendo ? 'verm' : '', 'Comprando e devendo', FIN.num(x.comprando_devendo), `clientes com atraso que compraram nos últimos 90 dias · ${FIN.curto(x.comprando_devendo_valor)} vencido`) +
+    k('', 'Crédito de clientes', FIN.curto(x.credito_clientes), `devolução/adiantamento em aberto · ${FIN.curto(x.credito_abate)} poderia abater dívida vencida`);
 }
 
 function aging() {
@@ -80,7 +84,25 @@ function aging() {
   document.getElementById('leAging').innerHTML = `<b>${FIN.pct(tot ? f[0].valor / tot : null)}</b> da carteira ainda não venceu; <b>${FIN.curto(v90)}</b> estão atrasados há mais de 90 dias.`;
 }
 
+function extrato() {
+  const x = R.extrato, ab = x.abertos, pg = x.pagos;
+  const nome = document.getElementById('fCliente').value.replace(/ · \d+$/, '');
+  document.getElementById('devTot').textContent = '';
+  document.getElementById('leDev').innerHTML = `Extrato de <b>${FIN.esc(nome)}</b>: ${ab.length} título${ab.length === 1 ? '' : 's'} em aberto e os últimos recebimentos.`;
+  const tAb = ab.length ? `<table class="t"><thead><tr><th>Título</th><th>Emissão</th><th>Vencimento</th><th class="n">Valor</th><th class="n">Saldo</th><th class="n">Dias</th><th>Cobrança</th></tr></thead><tbody>` +
+    ab.map(t => `<tr><td class="mono">${FIN.esc(t.num)}</td><td class="mono">${FIN.data(t.emissao)}</td><td class="mono">${FIN.data(t.venc)}</td>
+      <td class="n">${FIN.brl2(t.total)}</td><td class="n ${t.saldo < 0 ? 'pos' : ''}">${FIN.brl2(t.saldo)}${t.saldo < 0 ? ' <span class="tag verde">crédito</span>' : ''}</td>
+      <td class="n">${t.dias > 0 ? `<span class="tag ${t.dias > 90 ? 'verm' : t.dias > 30 ? 'amar' : 'cinza'}">${t.dias} d</span>` : '<span class="dim">a vencer</span>'}</td>
+      <td class="dim">${FIN.esc(t.cobranca)}</td></tr>`).join('') + '</tbody></table>' : '<div class="status-box">Nada em aberto.</div>';
+  const tPg = pg.length ? `<table class="t"><thead><tr><th>Título</th><th>Vencimento</th><th>Pagamento</th><th class="n">Atraso</th><th class="n">Valor</th><th>Conta</th></tr></thead><tbody>` +
+    pg.map(t => `<tr><td class="mono">${FIN.esc(t.num)}</td><td class="mono">${FIN.data(t.venc)}</td><td class="mono">${FIN.data(t.pagto)}</td>
+      <td class="n">${t.atraso > 3 ? `<span class="tag ${t.atraso > 30 ? 'verm' : 'amar'}">${t.atraso} d</span>` : '<span class="dim">em dia</span>'}</td>
+      <td class="n">${FIN.brl2(t.valor)}</td><td class="dim">${FIN.esc(t.conta)}</td></tr>`).join('') + '</tbody></table>' : '<div class="status-box">Sem recebimentos.</div>';
+  document.getElementById('tDev').innerHTML = `<h3 style="margin:4px 0 6px">Em aberto</h3>${tAb}<h3 style="margin:14px 0 6px">Últimos recebimentos</h3>${tPg}`;
+}
+
 function devedores() {
+  if (R.extrato) return extrato();
   let l = R.devedores;
   if (filtroDev === 'comprando') l = l.filter(d => d.comprando);
   if (filtroDev === 'perda') l = l.filter(d => d.maior_atraso > 180);
@@ -91,13 +113,15 @@ function devedores() {
     ? `Os 5 maiores concentram <b>${FIN.pct(tot ? top5 / tot : null)}</b> do vencido. <span class="tag verm">comprando</span> = comprou nos últimos 90 dias mesmo devendo.`
     : 'Nenhum devedor neste filtro.';
   document.getElementById('tDev').innerHTML = l.length ? `<table class="t"><thead><tr><th>Cliente</th><th>Vendedor</th><th class="n">Vencido</th>
-    <th class="n">A vencer</th><th class="n">Maior atraso</th><th>Última compra</th><th></th></tr></thead><tbody>` +
+    <th class="n">A vencer</th><th class="n" title="Crédito do cliente em aberto (devolução/adiantamento) que pode abater a dívida">Crédito</th>
+    <th class="n">Maior atraso</th><th>Última compra</th><th></th></tr></thead><tbody>` +
     l.slice(0, 200).map(d => {
       const z = FIN.zap(d.fone);
       return `<tr><td>${FIN.esc(d.cliente)}<div class="dim" style="font-size:.7rem">${d.n} título${d.n > 1 ? 's' : ''}</div></td>
       <td class="dim" style="font-size:.74rem">${FIN.esc(d.vendedor)}</td>
       <td class="n barra v"><i style="width:${(d.vencido / max * 100).toFixed(0)}%"></i><span>${FIN.brl(d.vencido)}</span></td>
       <td class="n dim">${d.a_vencer ? FIN.brl(d.a_vencer) : '—'}</td>
+      <td class="n ${d.credito ? 'pos' : 'dim'}">${d.credito ? FIN.brl(d.credito) : '—'}</td>
       <td class="n"><span class="tag ${d.maior_atraso > 180 ? 'verm' : d.maior_atraso > 60 ? 'amar' : 'cinza'}">${FIN.num(d.maior_atraso)} d</span></td>
       <td>${d.ultima_compra ? FIN.data(d.ultima_compra) : '<span class="dim">—</span>'} ${d.comprando ? '<span class="tag verm">comprando</span>' : ''}</td>
       <td class="acoes">${z ? `<a href="${z}" target="_blank" rel="noopener" title="WhatsApp ${FIN.esc(d.fone)}">💬</a><a href="tel:${FIN.esc(String(d.fone).replace(/\D/g, ''))}" title="Ligar">📞</a>` : ''}</td></tr>`;
@@ -117,12 +141,14 @@ async function carregar() {
   const app = document.getElementById('app');
   app.classList.add('carregando');
   try {
-    const p = new URLSearchParams({ filial: document.getElementById('fFilial').value, vendedor: document.getElementById('fVend').value });
+    const p = new URLSearchParams({ filial: document.getElementById('fFilial').value, vendedor: document.getElementById('fVend').value,
+                                    cliente: CLIENTE, cobranca: document.getElementById('fCobr').value });
     R = await FIN.api('/financeiro/api/receber?' + p);
     FIN.atualizado(R.atualizado);
     document.getElementById('ctxHoje').textContent = 'hoje ' + FIN.data(R.hoje);
     document.getElementById('loader').classList.add('hidden');
     app.classList.remove('hidden');
+    document.getElementById('devTit').textContent = R.extrato ? 'Títulos do cliente' : 'Devedores';
     kpis(); aging(); devedores(); quebras();
   } catch (e) {
     document.getElementById('loader').classList.remove('hidden');
@@ -136,14 +162,22 @@ document.querySelectorAll('#segDev button').forEach(b => b.onclick = () => {
 document.querySelectorAll('#abasQ button').forEach(b => b.onclick = () => {
   quebra = b.dataset.q; document.querySelectorAll('#abasQ button').forEach(x => x.classList.toggle('on', x === b)); if (R) quebras();
 });
-['fFilial', 'fVend'].forEach(id => document.getElementById(id).addEventListener('change', carregar));
+['fFilial', 'fVend', 'fCobr'].forEach(id => document.getElementById(id).addEventListener('change', carregar));
+let CLIENTE = '';
 
 (async () => {
+  let busca = null;
   try {
-    const o = await FIN.api('/financeiro/api/receber/opcoes');
+    const o = await FIN.api('/financeiro/api/opcoes');
     document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
     document.getElementById('fVend').insertAdjacentHTML('beforeend', o.vendedores.map(v => `<option value="${v.cod}">${FIN.esc(v.nome)}</option>`).join(''));
+    document.getElementById('fCobr').insertAdjacentHTML('beforeend', o.cobrancas.map(c => `<option value="${FIN.esc(c)}">${FIN.esc(c)}</option>`).join(''));
+    busca = FIN.buscaPessoa(document.getElementById('fCliente'), o.pessoas.filter(x => x.cliente), cod => { CLIENTE = cod; carregar(); });
   } catch (e) { /* filtros são opcionais */ }
+  document.getElementById('btnLimpar').onclick = () => {
+    ['fFilial', 'fVend', 'fCobr'].forEach(id => { document.getElementById(id).value = ''; });
+    if (busca && CLIENTE) busca.limpar(); else carregar();
+  };
   carregar();
 })();
 </script>

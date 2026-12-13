@@ -52,9 +52,35 @@ const FIN = (() => {
     if (graficos[id]) graficos[id].destroy();
     const el = document.getElementById(id);
     if (!el || typeof Chart === 'undefined') return null;
+    // gráfico sem dado: sem isto o eixo vai de 0 a 1 e repete "R$ 1, R$ 1…"
+    const vazio = (cfg.data.datasets || []).every(d => (d.data || []).every(v => !v || (Array.isArray(v) && !v[0] && !v[1])));
+    if (vazio && cfg.options && cfg.options.scales && cfg.options.scales.y) cfg.options.scales.y.suggestedMax = 1000;
     graficos[id] = new Chart(el, cfg);
     return graficos[id];
   }
 
-  return { brl, brl2, curto, pct, num, data, dataCurta, esc, cor, api, atualizado, zap, grafico };
+  // Campo de busca por nome (cliente/fornecedor) com <datalist>: devolve o código escolhido, ou '' se o texto
+  // não casar com ninguém. O rótulo leva o código para nomes repetidos não se confundirem.
+  function buscaPessoa(input, lista, aoMudar) {
+    const dl = document.createElement('datalist');
+    dl.id = input.id + '_dl';
+    const rot = x => `${x.nome} · ${x.cod}`;
+    dl.innerHTML = lista.map(x => `<option value="${esc(rot(x))}"></option>`).join('');
+    input.setAttribute('list', dl.id);
+    input.after(dl);
+    const mapa = new Map(lista.map(x => [rot(x), x.cod]));
+    let atual = '';
+    const ler = () => {
+      const v = input.value.trim();
+      const cod = v ? (mapa.get(v) ?? '') : '';
+      if (v && cod === '') { input.classList.add('invalido'); return; }
+      input.classList.remove('invalido');
+      if (String(cod) !== String(atual)) { atual = cod; aoMudar(cod); }
+    };
+    input.addEventListener('change', ler);
+    input.addEventListener('search', ler);
+    return { limpar: () => { input.value = ''; ler(); } };
+  }
+
+  return { brl, brl2, curto, pct, num, data, dataCurta, esc, cor, api, atualizado, zap, grafico, buscaPessoa };
 })();

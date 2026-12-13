@@ -94,37 +94,53 @@ def _contas(cur):
     cur.execute("SELECT cod_cta, coalesce(trim(contab_cta), ''), coalesce(trim(nom_cta), '') FROM redsis_conta")
     contas = {c: (k, n, classificar(k, n)) for c, k, n in cur.fetchall()}
     contas[CTA_IMPORTACAO_HIST] = ('', 'DESPACHANTE / COMPLEMENTO DE INVOICE', 'importacao')
-    cur.execute(_SQL_LANC.split('\nSELECT', 1)[0].replace('WITH bancos AS (', '', 1).rsplit(')', 1)[0])
+    cur.execute(_SQL_BANCOS)
     bancos = {r[0] for r in cur.fetchall()}
     return contas, bancos
 
 
 # Lançamentos unificados (título baixado, título em aberto, caixa sem título) com mov S/E, conta e as duas datas.
 # O caixa vira lançamento quando EXATAMENTE um lado é conta de caixa: o outro lado diz o que foi.
-_SQL_LANC = """
-WITH bancos AS (SELECT cod_cta AS c FROM redsis_conta
+_SQL_BANCOS = """SELECT cod_cta AS c FROM redsis_conta
                 WHERE coalesce(trim(contab_cta), '') = ''
-                  AND nom_cta ~* '(CAIXA|BANCO|^BB |SICOOB|BRADESCO|ITAU|SANTANDER|SICREDI)')
+                  AND nom_cta ~* '(CAIXA|BANCO|^BB |SICOOB|BRADESCO|ITAU|SANTANDER|SICREDI)'"""
+# Empresas do próprio grupo (raiz do CNPJ de um ESTAB, ex.: a Q3): título entre elas é interno e sai de tudo,
+# como a venda do grupo sai do Comercial (consolidação).
+_SQL_GRUPO = """SELECT p.cod_pess FROM redsis_pessoas p
+                WHERE length(regexp_replace(coalesce(p.cnpjcpf_pess, ''), '[^0-9]', '', 'g')) = 14
+                  AND left(regexp_replace(p.cnpjcpf_pess, '[^0-9]', '', 'g'), 8) IN (
+                      SELECT left(regexp_replace(coalesce(e.cnpjcpf_estb, ''), '[^0-9]', '', 'g'), 8) FROM redsis_estab e
+                      WHERE coalesce(e.cnpjcpf_estb, '') <> '')"""
+NAO_GRUPO = f"coalesce(cod_pess, 0) NOT IN ({_SQL_GRUPO})"
+
+# "dinheiro": a baixa passou por conta de banco/caixa. Baixa sem banco é compensação (crédito do cliente, permuta,
+# acerto): quita o título, mas não é dinheiro entrando/saindo (conferido na base real em 12/2026).
+_SQL_LANC = f"""
+WITH bancos AS ({_SQL_BANCOS}), grupo AS ({_SQL_GRUPO})
 SELECT 'bx' AS origem, mov_fat AS mov, coalesce(cod_cta, 0) AS cta, vrpago_fat AS valor,
        dtemiss_fat::date AS d_comp, dtpagto_fat::date AS d_caixa, nom_pess AS pessoa,
-       coalesce(nullif(trim(hist_fat), ''), nom_cta, '') AS hist, cod_estab
+       coalesce(nullif(trim(hist_fat), ''), nom_cta, '') AS hist, cod_estab, cod_pess,
+       (coalesce(codcx_cta, 0) IN (SELECT c FROM bancos)) AS dinheiro
 FROM redsis_faturbx WHERE coalesce(vrpago_fat, 0) <> 0 AND mov_fat IN ('S', 'E')
+  AND coalesce(cod_pess, 0) NOT IN (SELECT cod_pess FROM grupo)
 UNION ALL
 SELECT 'ab', mov_fat, coalesce(cod_cta, 0), saldo_fat, dtemiss_fat::date, NULL, nom_pess,
-       coalesce(nullif(trim(hist_fat), ''), nom_cta, ''), cod_estab
+       coalesce(nullif(trim(hist_fat), ''), nom_cta, ''), cod_estab, cod_pess, false
 FROM redsis_faturas WHERE coalesce(saldo_fat, 0) <> 0 AND mov_fat IN ('S', 'E')
+  AND coalesce(cod_pess, 0) NOT IN (SELECT cod_pess FROM grupo)
 UNION ALL
 SELECT 'cx', CASE WHEN c.c_cod_cta IN (SELECT c FROM bancos) THEN 'E' ELSE 'S' END,
        CASE WHEN c.c_cod_cta IN (SELECT c FROM bancos) THEN coalesce(c.d_cod_cta, 0) ELSE coalesce(c.c_cod_cta, 0) END,
-       c.total_cx, c.data_cx::date, c.data_cx::date, c.nom_pess, coalesce(c.hist_cx, ''), c.cod_estab
+       c.total_cx, c.data_cx::date, c.data_cx::date, c.nom_pess, coalesce(c.hist_cx, ''), c.cod_estab, c.cod_pess, true
 FROM redsis_caixa c
 WHERE coalesce(c.total_cx, 0) <> 0
+  AND coalesce(c.cod_pess, 0) NOT IN (SELECT cod_pess FROM grupo)
   AND ((c.c_cod_cta IN (SELECT c FROM bancos)) <> (coalesce(c.d_cod_cta, 0) IN (SELECT c FROM bancos)))
   -- sem contrapartida e com cara de movimento entre contas (saque p/ transferência, ajuste de saldo): não é resultado
   AND NOT ((coalesce(c.d_cod_cta, 0) = 0 OR coalesce(c.c_cod_cta, 0) = 0)
            AND coalesce(c.hist_cx, '') ~* '(TRANSF|AJUSTE|ACERTO DE (CAIXA|SALDO)|SALDO INICIAL|ESTORNO|SAQUE CAIXA)')
   -- LOTE de baixa: "PG. - <fornecedor> DOCs : ..." / "REC. - <cliente> DOCs : ..." é o lado do banco de títulos que já
-  -- estão nas baixas (conferido 13/12/2026: 2024+ R$ 7,7 mi de "PG.", 92 por cento com baixa da mesma pessoa no mesmo dia, R$ 5 mi
+  -- estão nas baixas (conferido na base real em 12/2026: quase todo lote tem baixa da mesma pessoa no mesmo dia, a maioria
   -- centavo a centavo). Somar o lote = contar o pagamento duas vezes.
   AND NOT ((coalesce(c.d_cod_cta, 0) = 0 OR coalesce(c.c_cod_cta, 0) = 0)
            AND coalesce(c.hist_cx, '') ~* '^ *(PG|REC|RECEB)[.] ')
@@ -134,7 +150,7 @@ WHERE coalesce(c.total_cx, 0) <> 0
 def _filtro_regime(regime):
     """(coluna de data, filtro extra) do regime: competência usa emissão e inclui o aberto; caixa só o realizado."""
     if regime == 'caixa':
-        return 'd_caixa', "origem <> 'ab'"
+        return 'd_caixa', "origem <> 'ab' AND dinheiro"
     return 'd_comp', 'true'
 
 
@@ -479,18 +495,29 @@ def _semana(d):
     return d - timedelta(days=d.weekday())
 
 
-def posicao():
+def _filtros(filial=None, pessoa=None):
+    """(sql, args) de filial e pessoa para tabelas de título e para o _SQL_LANC (mesmos nomes de coluna)."""
+    w, a = [], []
+    if filial:
+        w.append('cod_estab = %s'); a.append(int(filial))
+    if pessoa:
+        w.append('cod_pess = %s'); a.append(int(pessoa))
+    return (' AND ' + ' AND '.join(w)) if w else '', a
+
+
+def posicao(filial=None, pessoa=None):
     h = hoje()
+    fw, fa = _filtros(filial, pessoa)
     with _conn() as c:
         cur = c.cursor()
-        cur.execute("""SELECT mov_fat, vencto_fat::date, saldo_fat, nom_pess, coalesce(nullif(trim(hist_fat), ''), nom_cta, ''),
-                              num_fat, cod_estab
-                       FROM redsis_faturas WHERE coalesce(saldo_fat, 0) > 0 AND mov_fat IN ('S', 'E')""")
+        cur.execute(f"""SELECT mov_fat, vencto_fat::date, saldo_fat, nom_pess, coalesce(nullif(trim(hist_fat), ''), nom_cta, ''),
+                               num_fat, cod_estab
+                        FROM redsis_faturas WHERE coalesce(saldo_fat, 0) > 0 AND mov_fat IN ('S', 'E') AND {NAO_GRUPO}{fw}""", fa)
         titulos = cur.fetchall()
-        # realizado 12 meses: tudo que passou pelo banco (títulos + caixa sem título), sem transferência
+        # realizado 12 meses: o que passou pelo banco (títulos baixados por banco + caixa sem título), sem transferência
         d0 = date(h.year - 1, h.month, 1)
         cur.execute(f"""SELECT date_trunc('month', d_caixa)::date, mov, sum(valor) FROM ({_SQL_LANC}) l
-                        WHERE origem <> 'ab' AND d_caixa BETWEEN %s AND %s GROUP BY 1, 2""", (d0, h))
+                        WHERE origem <> 'ab' AND dinheiro AND d_caixa BETWEEN %s AND %s{fw} GROUP BY 1, 2""", [d0, h] + fa)
         real = defaultdict(lambda: {'recebido': 0.0, 'pago': 0.0})
         for mes, mov, v in cur.fetchall():
             real[mes]['recebido' if mov == 'S' else 'pago'] += float(v or 0)
@@ -501,10 +528,11 @@ def posicao():
         ini3 = date(ini3.year, ini3.month, 1)
         for _ in range(2):
             ini3 = date(ini3.year - (ini3.month == 1), (ini3.month - 2) % 12 + 1, 1)
+        fwi, fai = _filtros(filial)
         cur.execute(f"""SELECT coalesce(sum(valor), 0) FROM ({_SQL_LANC}) l
-                        WHERE origem = 'cx' AND mov = 'E' AND cta = ANY(%s) AND d_caixa >= %s AND d_caixa < %s""",
-                    (imp, ini3, date(h.year, h.month, 1)))
-        imp_media = float(cur.fetchone()[0] or 0) / 3
+                        WHERE origem = 'cx' AND mov = 'E' AND cta = ANY(%s) AND d_caixa >= %s AND d_caixa < %s{fwi}""",
+                    [imp, ini3, date(h.year, h.month, 1)] + fai)
+        imp_media = 0.0 if pessoa else float(cur.fetchone()[0] or 0) / 3
 
     sem0 = _semana(h)
     semanas = [{'ini': (sem0 + timedelta(weeks=i)).isoformat(), 'entrada': 0.0, 'saida': 0.0} for i in range(13)]
@@ -548,15 +576,17 @@ def posicao():
             'agenda': agenda, 'realizado': meses_real, 'importacao_media_mes': imp_media}
 
 
-def vencidos(mov, limite=30):
+def vencidos(mov, limite=30, filial=None, pessoa=None):
     """Maiores títulos vencidos (a receber ou a pagar)."""
     h = hoje()
+    fw, fa = _filtros(filial, pessoa)
     with _conn() as c:
         cur = c.cursor()
-        cur.execute("""SELECT nom_pess, num_fat, vencto_fat::date, saldo_fat, coalesce(nomvend_pess, ''),
-                              coalesce(nullif(trim(hist_fat), ''), nom_cta, '')
-                       FROM redsis_faturas WHERE mov_fat = %s AND coalesce(saldo_fat, 0) > 0 AND vencto_fat::date < %s
-                       ORDER BY saldo_fat DESC LIMIT %s""", (mov, h, limite))
+        cur.execute(f"""SELECT nom_pess, num_fat, vencto_fat::date, saldo_fat, coalesce(nomvend_pess, ''),
+                               coalesce(nullif(trim(hist_fat), ''), nom_cta, '')
+                        FROM redsis_faturas WHERE mov_fat = %s AND coalesce(saldo_fat, 0) > 0 AND vencto_fat::date < %s
+                          AND {NAO_GRUPO}{fw}
+                        ORDER BY saldo_fat DESC LIMIT %s""", [mov, h] + fa + [limite])
         return [{'pessoa': p or '', 'num': n, 'venc': v.isoformat() if v else None,
                  'dias': (h - v).days if v else None, 'valor': float(s or 0), 'vendedor': vd, 'hist': (hi or '').strip()}
                 for p, n, v, s, vd, hi in cur.fetchall()]
@@ -576,13 +606,23 @@ def _faixa(dias):
     return '180'
 
 
-def receber(filial=None, vendedor=None):
-    h = hoje()
-    w, args = ["mov_fat = 'S'", "coalesce(saldo_fat, 0) > 0"], []
+def _filtros_receber(filial, vendedor, cliente, cobranca):
+    w, a = [NAO_GRUPO], []
     if filial:
-        w.append('cod_estab = %s'); args.append(int(filial))
+        w.append('cod_estab = %s'); a.append(int(filial))
     if vendedor:
-        w.append('coalesce(codvend_pess, 0) = %s'); args.append(int(vendedor))
+        w.append('coalesce(codvend_pess, 0) = %s'); a.append(int(vendedor))
+    if cliente:
+        w.append('cod_pess = %s'); a.append(int(cliente))
+    if cobranca:
+        w.append("coalesce(nullif(trim(cobr_fat), ''), '—') = %s"); a.append(cobranca)
+    return w, a
+
+
+def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
+    h = hoje()
+    fw, fa = _filtros_receber(filial, vendedor, cliente, cobranca)
+    w, args = ["mov_fat = 'S'", "coalesce(saldo_fat, 0) > 0"] + fw, list(fa)
     with _conn() as c:
         cur = c.cursor()
         cur.execute(f"""SELECT cod_pess, nom_pess, vencto_fat::date, saldo_fat, coalesce(codvend_pess, 0),
@@ -593,10 +633,7 @@ def receber(filial=None, vendedor=None):
         # desempenho de recebimento nos últimos 12 meses (o que de fato foi pago)
         wb, ab = ["mov_fat = 'S'", 'dtpagto_fat::date BETWEEN %s AND %s', 'coalesce(vrpago_fat, 0) > 0',
                   "dtemiss_fat >= '2010-01-01'", "vencto_fat >= '2010-01-01'"], [h - timedelta(days=365), h]
-        if filial:
-            wb.append('cod_estab = %s'); ab.append(int(filial))
-        if vendedor:
-            wb.append('coalesce(codvend_pess, 0) = %s'); ab.append(int(vendedor))
+        wb += fw; ab += fa
         cur.execute(f"""SELECT sum(vrpago_fat * least(greatest(dtpagto_fat::date - dtemiss_fat::date, 0), 720)),
                                sum(vrpago_fat * least(greatest(dtpagto_fat::date - vencto_fat::date, 0), 720)),
                                sum(vrpago_fat) FILTER (WHERE dtpagto_fat::date <= vencto_fat::date + 3),
@@ -616,6 +653,10 @@ def receber(filial=None, vendedor=None):
             fone = {a: b for a, b in cur.fetchall() if b}
         cur.execute("SELECT cod_estab, coalesce(nullif(trim(fant_estb), ''), nom_estb) FROM redsis_estab")
         filiais = {a: (b or '').strip() for a, b in cur.fetchall()}
+        # crédito do cliente em aberto (devolução/adiantamento: título a receber com saldo negativo) abate a dívida
+        cur.execute(f"""SELECT cod_pess, -sum(saldo_fat) FROM redsis_faturas
+                        WHERE mov_fat = 'S' AND saldo_fat < 0 AND {' AND '.join(fw)} GROUP BY 1""", fa)
+        credito = {a: float(b or 0) for a, b in cur.fetchall()}
 
     faixas = {k: {'key': k, 'rotulo': r, 'valor': 0.0, 'n': 0} for k, r, _, _ in FAIXAS}
     dev = {}
@@ -652,10 +693,12 @@ def receber(filial=None, vendedor=None):
         d['ultima_compra'] = u.isoformat() if u else None
         d['comprando'] = bool(u and (h - u).days <= 90)
         d['fone'] = fone.get(d['cod'])
+        d['credito'] = credito.get(d['cod'], 0.0)
     quebras = {dim: sorted([{'nome': k, 'aberto': a, 'vencido': b, 'pct': (b / a) if a else 0} for k, (a, b) in m.items()],
                            key=lambda x: -x['vencido'])
                for dim, m in por.items()}
-    return {'ok': True, 'hoje': h.isoformat(),
+    extrato = titulos_cliente(cliente, h) if cliente else None
+    return {'ok': True, 'hoje': h.isoformat(), 'extrato': extrato,
             'kpis': {'carteira': total, 'vencido': venc, 'vencido_30': venc30,
                      # inadimplência "viva" (31–180 dias); o que passou de 180 é provável perda e vai à parte,
                      # senão título de 10 anos atrás infla o índice e esconde a piora recente
@@ -664,20 +707,56 @@ def receber(filial=None, vendedor=None):
                      'pct_em_dia': (em_dia / pago) if pago else None, 'recebido_12m': pago,
                      'devedores': len(devedores),
                      'comprando_devendo': sum(1 for d in devedores if d['comprando']),
-                     'comprando_devendo_valor': sum(d['vencido'] for d in devedores if d['comprando'])},
+                     'comprando_devendo_valor': sum(d['vencido'] for d in devedores if d['comprando']),
+                     'credito_clientes': sum(credito.values()),
+                     'credito_abate': sum(min(d['credito'], d['vencido']) for d in devedores)},
             'faixas': list(faixas.values()), 'devedores': devedores[:300], 'quebras': quebras}
 
 
-def opcoes_receber():
+def titulos_cliente(cliente, h=None):
+    """Extrato de um cliente: títulos a receber em aberto (inclui crédito) e os últimos recebimentos."""
+    h = h or hoje()
     with _conn() as c:
         cur = c.cursor()
-        cur.execute("""SELECT DISTINCT f.cod_estab, coalesce(nullif(trim(e.fant_estb), ''), e.nom_estb)
-                       FROM redsis_faturas f LEFT JOIN redsis_estab e USING (cod_estab) WHERE f.mov_fat = 'S' ORDER BY 1""")
+        cur.execute("""SELECT num_fat, dtemiss_fat::date, vencto_fat::date, total_fat, saldo_fat,
+                              coalesce(nullif(trim(cobr_fat), ''), '—'), coalesce(nullif(trim(nomvend_pess), ''), '')
+                       FROM redsis_faturas WHERE mov_fat = 'S' AND cod_pess = %s AND coalesce(saldo_fat, 0) <> 0
+                       ORDER BY vencto_fat""", (int(cliente),))
+        abertos = [{'num': n, 'emissao': e.isoformat() if e else None, 'venc': v.isoformat() if v else None,
+                    'total': float(t or 0), 'saldo': float(sd or 0), 'cobranca': cb, 'vendedor': vd,
+                    'dias': (h - v).days if v else None} for n, e, v, t, sd, cb, vd in cur.fetchall()]
+        cur.execute("""SELECT num_fat, vencto_fat::date, dtpagto_fat::date, vrpago_fat, coalesce(nomcx_cta, '')
+                       FROM redsis_faturbx WHERE mov_fat = 'S' AND cod_pess = %s AND dtpagto_fat <= now() + interval '1 day'
+                       ORDER BY dtpagto_fat DESC LIMIT 15""", (int(cliente),))
+        pagos = [{'num': n, 'venc': v.isoformat() if v else None, 'pagto': pg.isoformat() if pg else None,
+                  'valor': float(vl or 0), 'conta': ct.strip(), 'atraso': (pg - v).days if (pg and v) else None}
+                 for n, v, pg, vl, ct in cur.fetchall()]
+    return {'abertos': abertos, 'pagos': pagos}
+
+
+def opcoes():
+    """Listas dos filtros do Financeiro: filiais, vendedores, formas de cobrança e pessoas (clientes e fornecedores com
+    título em aberto ou movimento nos últimos 2 anos)."""
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT DISTINCT f.cod_estab, coalesce(nullif(trim(e.fant_estb), ''), e.nom_estb)
+                        FROM redsis_faturas f LEFT JOIN redsis_estab e USING (cod_estab) WHERE coalesce(f.cod_pess, 0) NOT IN ({_SQL_GRUPO})
+                        ORDER BY 1""")
         filiais = [{'cod': a, 'nome': (b or f'Filial {a}').strip()} for a, b in cur.fetchall()]
         cur.execute("""SELECT codvend_pess, max(trim(nomvend_pess)) FROM redsis_faturas
                        WHERE mov_fat = 'S' AND coalesce(codvend_pess, 0) > 0 GROUP BY 1 ORDER BY 2""")
         vend = [{'cod': a, 'nome': b or f'Vendedor {a}'} for a, b in cur.fetchall()]
-    return {'ok': True, 'filiais': filiais, 'vendedores': vend}
+        cur.execute("""SELECT DISTINCT coalesce(nullif(trim(cobr_fat), ''), '—') FROM redsis_faturas WHERE mov_fat = 'S' ORDER BY 1""")
+        cobr = [r[0] for r in cur.fetchall()]
+        cur.execute(f"""SELECT cod_pess, max(trim(nom_pess)), bool_or(mov_fat = 'S'), bool_or(mov_fat = 'E') FROM (
+                          SELECT cod_pess, nom_pess, mov_fat FROM redsis_faturas
+                          UNION ALL SELECT cod_pess, nom_pess, mov_fat FROM redsis_faturbx WHERE dtpagto_fat >= now() - interval '2 years'
+                        ) x WHERE coalesce(cod_pess, 0) > 0 AND {NAO_GRUPO} GROUP BY 1 ORDER BY 2""")
+        pessoas = [{'cod': a, 'nome': b or f'Pessoa {a}', 'cliente': cl, 'fornecedor': fo} for a, b, cl, fo in cur.fetchall()]
+    return {'ok': True, 'filiais': filiais, 'vendedores': vend, 'cobrancas': cobr, 'pessoas': pessoas}
+
+
+opcoes_receber = opcoes
 
 
 def ultima_carga():

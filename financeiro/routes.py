@@ -32,6 +32,12 @@ def _meses():
     return pares
 
 
+def _int_arg(nome):
+    """Filtro numérico opcional (?filial=3); lixo vira 'sem filtro' em vez de erro 500."""
+    v = (request.args.get(nome) or '').strip()
+    return int(v) if v.isdigit() else None
+
+
 def _regime():
     return 'caixa' if request.args.get('regime') == 'caixa' else 'competencia'
 
@@ -61,9 +67,10 @@ def pagina_dre():
 @bp.route('/api/posicao')
 def api_posicao():
     try:
-        r = dados.posicao()
-        r['vencidos_receber'] = dados.vencidos('S', 15)
-        r['vencidos_pagar'] = dados.vencidos('E', 15)
+        fil, pes = _int_arg('filial'), _int_arg('pessoa')
+        r = dados.posicao(fil, pes)
+        r['vencidos_receber'] = dados.vencidos('S', 15, fil, pes)
+        r['vencidos_pagar'] = dados.vencidos('E', 15, fil, pes)
         r['atualizado'] = dados.ultima_carga()
         return jsonify(r)
     except Exception as e:                                   # noqa: BLE001
@@ -73,7 +80,8 @@ def api_posicao():
 @bp.route('/api/receber')
 def api_receber():
     try:
-        r = dados.receber(request.args.get('filial') or None, request.args.get('vendedor') or None)
+        r = dados.receber(_int_arg('filial'), _int_arg('vendedor'), _int_arg('cliente'),
+                          (request.args.get('cobranca') or '').strip()[:60] or None)
         r['atualizado'] = dados.ultima_carga()
         return jsonify(r)
     except (TypeError, ValueError) as e:
@@ -82,10 +90,11 @@ def api_receber():
         return _erro(e)
 
 
+@bp.route('/api/opcoes')
 @bp.route('/api/receber/opcoes')
-def api_receber_opcoes():
+def api_opcoes():
     try:
-        return jsonify(dados.opcoes_receber())
+        return jsonify(dados.opcoes())
     except Exception as e:                                   # noqa: BLE001
         return _erro(e)
 

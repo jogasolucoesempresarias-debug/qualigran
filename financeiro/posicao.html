@@ -32,6 +32,12 @@
   <div class="contexto"><span><b>Vou ter caixa?</b> O que entra e sai pelos títulos em aberto, o que está atrasado e o que de fato passou no banco.</span>
     <span id="ctxHoje" class="mono"></span></div>
 
+  <div class="filtros">
+    <div><label>Filial</label><select id="fFilial"><option value="">Todas</option></select></div>
+    <div><label>Cliente ou fornecedor</label><input type="search" id="fPessoa" placeholder="Digite o nome…" autocomplete="off"></div>
+    <button class="btn limpar" id="btnLimpar" type="button">Limpar filtros</button>
+  </div>
+
   <div id="loader" class="loader"><img src="/static/joga-loader.svg" width="64" height="64" alt="">Carregando a posição…</div>
   <div id="app" class="hidden">
     <div class="kpis" id="kpis"></div>
@@ -52,8 +58,9 @@
         <h3>Realizado · recebido × pago por mês</h3>
         <div class="leitura" id="leReal"></div>
         <div class="canvas"><canvas id="gReal"></canvas></div>
-        <div class="nota">Tudo o que passou pelo banco: títulos baixados e lançamentos de caixa sem título (importação, despesa direta).
-          Transferência entre contas da empresa não conta. O mês atual está parcial.</div>
+        <div class="nota">O que passou pelo banco: títulos baixados por conta de banco e lançamentos de caixa sem título (importação,
+          despesa direta). Não contam: transferência entre contas, baixa por compensação (crédito do cliente, permuta) e títulos entre
+          empresas do grupo. O mês atual está parcial.</div>
       </div>
       <div class="card c6">
         <h3>Maiores atrasados a receber <a class="dim" href="/financeiro/receber" style="font-size:.72rem;text-transform:none">ver inadimplência →</a></h3>
@@ -79,7 +86,7 @@ function kpis() {
     k('verm', 'A pagar', FIN.curto(t.pagar), `vencido ${FIN.curto(t.pagar_vencido)}`) +
     k(saldo30 < 0 ? 'verm' : 'verde', 'Próximos 30 dias', FIN.curto(saldo30), `entra ${FIN.curto(t.entra_30)} · sai ${FIN.curto(t.sai_30)}`) +
     k(t.receber_vencido_30 > 0 ? 'amar' : '', 'Atraso > 30 dias', FIN.curto(t.receber_vencido_30), `a receber parado há mais de um mês`) +
-    k('', 'Importação / mês', FIN.curto(P.importacao_media_mes), 'média paga nos 3 últimos meses — não tem título, não está na projeção');
+    (PESSOA ? '' : k('', 'Importação / mês', FIN.curto(P.importacao_media_mes), 'média paga nos 3 últimos meses — não tem título, não está na projeção'));
 }
 
 function fluxo() {
@@ -158,9 +165,13 @@ inp.addEventListener('change', () => {
   if (P) fluxo();
 });
 
-(async () => {
+let PESSOA = '';
+async function carregar() {
+  const app = document.getElementById('app');
+  app.classList.add('carregando');
   try {
-    P = await FIN.api('/financeiro/api/posicao');
+    const q = new URLSearchParams({ filial: document.getElementById('fFilial').value, pessoa: PESSOA });
+    P = await FIN.api('/financeiro/api/posicao?' + q);
     FIN.atualizado(P.atualizado);
     document.getElementById('ctxHoje').textContent = 'hoje ' + FIN.data(P.hoje);
     document.getElementById('loader').classList.add('hidden');
@@ -169,8 +180,24 @@ inp.addEventListener('change', () => {
     tabVencidos('tVR', P.vencidos_receber, 'Cliente');
     tabVencidos('tVP', P.vencidos_pagar, 'Fornecedor');
   } catch (e) {
+    document.getElementById('loader').classList.remove('hidden');
     document.getElementById('loader').innerHTML = `<div class="status-box erro">${FIN.esc(e.message)}</div>`;
-  }
+  } finally { app.classList.remove('carregando'); }
+}
+
+(async () => {
+  let busca = null;
+  try {
+    const o = await FIN.api('/financeiro/api/opcoes');
+    document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    busca = FIN.buscaPessoa(document.getElementById('fPessoa'), o.pessoas, cod => { PESSOA = cod; carregar(); });
+  } catch (e) { /* filtros são opcionais */ }
+  document.getElementById('fFilial').addEventListener('change', carregar);
+  document.getElementById('btnLimpar').onclick = () => {
+    document.getElementById('fFilial').value = '';
+    if (busca && PESSOA) busca.limpar(); else carregar();
+  };
+  carregar();
 })();
 </script>
 </body>

@@ -94,3 +94,7 @@ table.t tr.clic { cursor: pointer; }
 .status-box.erro { color: var(--red); }
 .carregando { opacity: .45; pointer-events: none; transition: opacity .2s; }
 .loader { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 50vh; gap: 12px; color: var(--text-dim); font-size: .85rem; }
+
+.filtros input[type=search] { min-width: 300px; }
+.filtros input.invalido { border-color: var(--red); }
+.filtros .limpar { align-self: flex-end; }

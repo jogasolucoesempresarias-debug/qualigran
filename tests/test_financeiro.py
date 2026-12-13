@@ -68,3 +68,24 @@ def test_financeiro_fora_do_MODULOS_nao_existe(client):
     if 'financeiro' in server.MODULOS:
         pytest.skip('instância de teste com o Financeiro ligado')
     assert client.get('/financeiro/api/posicao').status_code == 404
+
+
+def test_filtros_de_filial_e_pessoa():
+    assert dados._filtros() == ('', [])
+    sql, args = dados._filtros(3, 1234)
+    assert sql == ' AND cod_estab = %s AND cod_pess = %s' and args == [3, 1234]
+
+
+def test_filtros_do_receber_sempre_tiram_o_grupo():
+    w, a = dados._filtros_receber(None, None, None, None)
+    assert w == [dados.NAO_GRUPO] and a == []
+    w, a = dados._filtros_receber(1, 22, 333, 'BOLETO')
+    assert len(w) == 5 and a == [1, 22, 333, 'BOLETO']
+
+
+def test_historico_vence_o_fornecedor_na_sugestao():
+    mapa = {'FORNECEDOR X': (10, 0.9, 5)}
+    assert dados._efetiva(mapa, 'E', 0, 'FORNECEDOR X', 77) == (77, True)       # histórico primeiro
+    assert dados._efetiva(mapa, 'E', 0, 'FORNECEDOR X', None) == (10, True)     # depois o fornecedor
+    assert dados._efetiva(mapa, 'E', 0, 'OUTRO', None) == (0, False)           # sem base: segue sem conta
+    assert dados._efetiva(mapa, 'S', 0, 'FORNECEDOR X', 77) == (0, False)      # entrada nunca é sugerida
