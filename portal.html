@@ -98,6 +98,7 @@
     <div class="escolha" id="escolha">
       <button type="button" data-area="comercial">Comercial</button>
       <button type="button" data-area="compras">Gestão de Estoque</button>
+      <button type="button" data-area="financeiro">Financeiro</button>
     </div>
     <div class="status" id="status"></div>
   </div>
@@ -111,6 +112,8 @@ const AREAS = {
                desc: 'Dashboard, carteira RFM, vendedores, categorias, metas e cobertura.' },
   compras:   { rotulo: 'Gestão de Estoque', href: '/estoque/', ico: '📦',
                desc: 'Abastecimento, ruptura, validade, pedidos, orçamento e giro.' },
+  financeiro: { rotulo: 'Financeiro', href: '/financeiro/', ico: '💰',
+               desc: 'Posição e fluxo de caixa, contas a receber e inadimplência, DRE gerencial.' },
 };
 // A Administração não é uma área de trabalho (ninguém "fixa" ela como padrão), mas precisa de
 // um ponto de entrada neutro: antes só dava pra chegar nela por dentro do Comercial.
@@ -138,7 +141,7 @@ function pintarCards() {
 }
 
 function pintarFixar() {
-  const fixado = padraoAtual === 'comercial' || padraoAtual === 'compras';
+  const fixado = !!AREAS[padraoAtual];
   document.getElementById('chkFixar').checked = fixado;
   document.getElementById('escolha').classList.toggle('on', fixado);
   document.querySelectorAll('#escolha button').forEach(b => {

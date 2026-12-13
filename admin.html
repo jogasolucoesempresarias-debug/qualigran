@@ -238,9 +238,13 @@
             <input type="checkbox" id="f_area_comercial" style="width:auto;" onchange="atualizarVisibilidadeRoleFields()">
             Comercial
           </label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+          <label id="lbl_area_compras" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
             <input type="checkbox" id="f_area_compras" style="width:auto;" onchange="atualizarVisibilidadeRoleFields()">
             Gestão de Estoque
+          </label>
+          <label id="lbl_area_financeiro" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+            <input type="checkbox" id="f_area_financeiro" style="width:auto;" onchange="atualizarVisibilidadeRoleFields()">
+            Financeiro
           </label>
         </div>
       </div>
@@ -682,6 +686,7 @@ function areasDoModal() {
   const a = [];
   if (document.getElementById('f_area_comercial').checked) a.push('comercial');
   if (document.getElementById('f_area_compras').checked) a.push('compras');
+  if (document.getElementById('f_area_financeiro').checked) a.push('financeiro');
   return a;
 }
 
@@ -689,14 +694,21 @@ function setAreasNoModal(areas) {
   const lista = Array.isArray(areas) && areas.length ? areas : ['comercial'];
   document.getElementById('f_area_comercial').checked = lista.includes('comercial');
   document.getElementById('f_area_compras').checked = lista.includes('compras');
+  document.getElementById('f_area_financeiro').checked = lista.includes('financeiro');
+  // Só aparece a caixa do módulo que a empresa contratou.
+  const AREAS_ADM = ['comercial', 'compras', 'financeiro'];
+  const contratadas = AREAS_ADM.filter(a => _modulos.includes(a));
+  ['compras', 'financeiro'].forEach(a => {
+    const l = document.getElementById('lbl_area_' + a);
+    if (l) l.style.display = _modulos.includes(a) ? 'flex' : 'none';
+  });
   // Com 1 módulo contratado não há escolha a fazer: esconde o bloco e força a área daquele módulo.
   const bloco = document.getElementById('ff_areas');
-  if (_modulos.length > 1) {
+  if (contratadas.length > 1) {
     bloco.style.display = '';
   } else {
     bloco.style.display = 'none';
-    document.getElementById('f_area_comercial').checked = _modulos.includes('comercial');
-    document.getElementById('f_area_compras').checked = _modulos.includes('compras');
+    AREAS_ADM.forEach(a => { document.getElementById('f_area_' + a).checked = _modulos.includes(a); });
   }
 }
 

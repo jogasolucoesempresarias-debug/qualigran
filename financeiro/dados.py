@@ -1,0 +1,535 @@
+"""Financeiro da Qualigran: consultas no banco analítico (tabelas redsis_* que o extrator grava).
+
+Fonte (ERP, ver PLANO_FINANCEIRO.md):
+  redsis_faturas   títulos em ABERTO (saldo).          mov_fat S = a receber, E = a pagar
+  redsis_faturbx   BAIXAS (uma linha por pagamento)     vrpago_fat na dtpagto_fat
+  redsis_caixa     livro caixa SÓ do que não tem título (importação por contêiner, despesa lançada direto,
+                   transferência). D = conta que recebe o dinheiro, C = conta de onde ele sai.
+  redsis_conta     plano de contas GERENCIAL (contab_cta 1.x receitas, 2.01 variável, 2.02 fixo, 3 investimento…)
+
+Conta "de caixa" = conta sem código gerencial com nome de banco/caixa (BANCO …, CAIXA …, conta de sócio no banco).
+Não dá para usar "toda conta de pagamento das baixas": até 2020 o ERP baixava título pela conta do contêiner e da
+permuta, e elas virariam "banco" (o pagamento da importação sumiria como transferência).
+"""
+from collections import defaultdict
+from datetime import date, timedelta
+
+import provider_sql
+
+# ─────────────────────────── DRE: linhas e regras de conta ───────────────────────────
+# (rótulo, tipo, chave). tipo: Receita | Grupo (clicável, tem detalhe) | Subtotal | Info (fora do resultado)
+DRE_LINHAS = [
+    ('Receita bruta de vendas', 'Receita', 'receita'),
+    ('(−) Impostos sobre vendas', 'Grupo', 'impostos'),
+    ('(−) Descontos e tarifas de cartão', 'Grupo', 'descontos'),
+    ('= Receita líquida', 'Subtotal', 'rl'),
+    ('(−) Compras nacionais de material', 'Grupo', 'compras'),
+    ('(−) Importação (contêineres)', 'Grupo', 'importacao'),
+    ('(−) Frete', 'Grupo', 'frete'),
+    ('(−) Beneficiamento e insumos', 'Grupo', 'beneficiamento'),
+    ('= Lucro bruto', 'Subtotal', 'lb'),
+    ('(−) Despesas variáveis de venda', 'Grupo', 'variaveis'),
+    ('= Margem de contribuição', 'Subtotal', 'mc'),
+    ('(−) Despesas fixas', 'Grupo', 'fixas'),
+    ('= Resultado operacional', 'Subtotal', 'ro'),
+    ('(−) Despesas financeiras', 'Grupo', 'fin_desp'),
+    ('(+) Receitas financeiras e outras', 'Grupo', 'fin_rec'),
+    ('= Resultado líquido', 'Subtotal', 'rliq'),
+    ('(−) Retiradas e juros de sócios', 'Grupo', 'socios'),
+    ('(−) Investimentos', 'Grupo', 'investimentos'),
+    ('= Resultado após sócios e investimentos', 'Subtotal', 'rfinal'),
+    ('Pagamentos sem conta (a classificar)', 'Info', 'sem_conta'),
+]
+ROTULO = {k: l for l, _, k in DRE_LINHAS}
+
+# Prefixo do código gerencial → linha. Vence o prefixo MAIS LONGO (2.02.04 retirada ganha de 2.02 fixas).
+REGRAS = {
+    '2.01.06': 'impostos',
+    '1.01.20': 'descontos', '1.01.21': 'descontos',
+    '2.01.02': 'compras',
+    '2.01.03': 'frete',
+    '2.01.04': 'beneficiamento', '2.01.05': 'beneficiamento', '2.01.07': 'beneficiamento', '2.01.08': 'beneficiamento',
+    '2.01': 'variaveis',                      # 2.01.01 comissão, 2.01.99 outros, 2.01.10 honorários
+    '2.02': 'fixas',
+    '2.02.04': 'socios', '2.02.14': 'socios',
+    '2.02.06.01': 'fin_desp', '2.02.06.02': 'fin_desp',   # juros e tarifas (2.02.06.03 seguros fica no fixo)
+    '1.03.03': 'fin_rec', '1.03.04': 'fin_rec', '1.04': 'fin_rec', '1.02': 'fin_rec',
+    '3': 'investimentos', '6': 'investimentos',
+    # recebimento de venda: no regime de competência a receita vem da NOTA (mesmo número do Comercial)
+    '1.01': 'receita_venda',
+    # fora do resultado: empréstimos tomados/concedidos, transitórias, devolução/empréstimo de chapa
+    '1.03': 'fora', '1.05': 'fora', '1.06': 'fora', '4': 'fora', '5': 'fora',
+}
+DESPESA = {'impostos', 'descontos', 'compras', 'importacao', 'frete', 'beneficiamento', 'variaveis', 'fixas',
+           'fin_desp', 'socios', 'investimentos', 'sem_conta'}
+RECEITA = {'fin_rec', 'receita_venda'}
+
+
+def classificar(contab, nome):
+    """Linha do DRE de uma conta. Conta sem código gerencial: contêiner/invoice = importação; o resto = sem conta."""
+    contab = (contab or '').strip()
+    if contab:
+        partes = contab.split('.')
+        for n in range(len(partes), 0, -1):
+            chave = '.'.join(partes[:n])
+            if chave in REGRAS:
+                return REGRAS[chave]
+        return 'sem_conta'
+    nm = (nome or '').upper()
+    if 'CONTAINER' in nm or 'INVOICE' in nm:
+        return 'importacao'
+    return 'sem_conta'
+
+
+def _conn():
+    return provider_sql.analytics_conn()
+
+
+def hoje():
+    return date.today()
+
+
+def _contas(cur):
+    """{cod_cta: (contab, nome, linha)} e o conjunto das contas de caixa (bancos)."""
+    cur.execute("SELECT cod_cta, coalesce(trim(contab_cta), ''), coalesce(trim(nom_cta), '') FROM redsis_conta")
+    contas = {c: (k, n, classificar(k, n)) for c, k, n in cur.fetchall()}
+    cur.execute(_SQL_LANC.split('\nSELECT', 1)[0].replace('WITH bancos AS (', '', 1).rsplit(')', 1)[0])
+    bancos = {r[0] for r in cur.fetchall()}
+    return contas, bancos
+
+
+# Lançamentos unificados (título baixado, título em aberto, caixa sem título) com mov S/E, conta e as duas datas.
+# O caixa vira lançamento quando EXATAMENTE um lado é conta de caixa: o outro lado diz o que foi.
+_SQL_LANC = """
+WITH bancos AS (SELECT cod_cta AS c FROM redsis_conta
+                WHERE coalesce(trim(contab_cta), '') = ''
+                  AND nom_cta ~* '(CAIXA|BANCO|^BB |SICOOB|BRADESCO|ITAU|SANTANDER|SICREDI)')
+SELECT 'bx' AS origem, mov_fat AS mov, coalesce(cod_cta, 0) AS cta, vrpago_fat AS valor,
+       dtemiss_fat::date AS d_comp, dtpagto_fat::date AS d_caixa, nom_pess AS pessoa,
+       coalesce(nullif(trim(hist_fat), ''), nom_cta, '') AS hist, cod_estab
+FROM redsis_faturbx WHERE coalesce(vrpago_fat, 0) <> 0 AND mov_fat IN ('S', 'E')
+UNION ALL
+SELECT 'ab', mov_fat, coalesce(cod_cta, 0), saldo_fat, dtemiss_fat::date, NULL, nom_pess,
+       coalesce(nullif(trim(hist_fat), ''), nom_cta, ''), cod_estab
+FROM redsis_faturas WHERE coalesce(saldo_fat, 0) <> 0 AND mov_fat IN ('S', 'E')
+UNION ALL
+SELECT 'cx', CASE WHEN c.c_cod_cta IN (SELECT c FROM bancos) THEN 'E' ELSE 'S' END,
+       CASE WHEN c.c_cod_cta IN (SELECT c FROM bancos) THEN coalesce(c.d_cod_cta, 0) ELSE coalesce(c.c_cod_cta, 0) END,
+       c.total_cx, c.data_cx::date, c.data_cx::date, c.nom_pess, coalesce(c.hist_cx, ''), c.cod_estab
+FROM redsis_caixa c
+WHERE coalesce(c.total_cx, 0) <> 0
+  AND ((c.c_cod_cta IN (SELECT c FROM bancos)) <> (coalesce(c.d_cod_cta, 0) IN (SELECT c FROM bancos)))
+  -- sem contrapartida e com cara de movimento entre contas (saque p/ transferência, ajuste de saldo): não é resultado
+  AND NOT ((coalesce(c.d_cod_cta, 0) = 0 OR coalesce(c.c_cod_cta, 0) = 0)
+           AND coalesce(c.hist_cx, '') ~* '(TRANSF|AJUSTE|ACERTO DE (CAIXA|SALDO)|SALDO INICIAL|ESTORNO|SAQUE CAIXA)')
+"""
+
+
+def _filtro_regime(regime):
+    """(coluna de data, filtro extra) do regime: competência usa emissão e inclui o aberto; caixa só o realizado."""
+    if regime == 'caixa':
+        return 'd_caixa', "origem <> 'ab'"
+    return 'd_comp', 'true'
+
+
+def _receita_vendas(cur, d0, d1):
+    """{(ano, mês): receita} pela régua do Comercial (venda faturada, data de saída)."""
+    cur.execute("""SELECT extract(year FROM dtsaida)::int, extract(month FROM dtsaida)::int, sum(vlvenda)
+                   FROM faturamento_vendas WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s GROUP BY 1, 2""",
+                (d0, d1))
+    return {(a, m): float(v or 0) for a, m, v in cur.fetchall()}
+
+
+def _sinal(linha, mov):
+    """Despesa: pagamento soma, entrada na mesma conta (estorno/reembolso) abate. Receita: o contrário."""
+    if linha in RECEITA:
+        return 1 if mov == 'S' else -1
+    return 1 if mov == 'E' else -1
+
+
+def dre_valores(cur, meses, regime='competencia'):
+    """{(ano, mês): {chave_linha: valor}} — despesas positivas aqui; o sinal de exibição é aplicado em montar_dre."""
+    contas, _ = _contas(cur)
+    meses = sorted(set(meses))
+    d0 = date(meses[0][0], meses[0][1], 1)
+    a, m = meses[-1]
+    d1 = date(a + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+    col, extra = _filtro_regime(regime)
+    cur.execute(f"""SELECT extract(year FROM {col})::int, extract(month FROM {col})::int, mov, cta, sum(valor)
+                    FROM ({_SQL_LANC}) l WHERE {col} BETWEEN %s AND %s AND {extra} GROUP BY 1, 2, 3, 4""", (d0, d1))
+    out = defaultdict(lambda: defaultdict(float))
+    alvo = set(meses)
+    for ano, mes, mov, cta, v in cur.fetchall():
+        if (ano, mes) not in alvo:
+            continue
+        linha = contas.get(cta, ('', '', 'sem_conta'))[2] if cta else 'sem_conta'
+        if linha == 'sem_conta' and mov == 'S':
+            linha = 'receita_venda'                          # entrada sem conta: recebimento de cliente
+        out[(ano, mes)][linha] += _sinal(linha, mov) * float(v or 0)
+    if regime == 'caixa':
+        for k in alvo:
+            out[k]['receita'] = out[k].pop('receita_venda', 0.0)
+    else:
+        rv = _receita_vendas(cur, d0, d1)
+        for k in alvo:
+            out[k].pop('receita_venda', None)
+            out[k]['receita'] = rv.get(k, 0.0)
+    return {k: dict(out[k]) for k in meses}
+
+
+def _subtotais(v):
+    """Aplica a cascata. Entrada: despesas positivas. Saída: despesas negativas e subtotais."""
+    g = lambda k: float(v.get(k, 0.0))
+    r = {'receita': g('receita')}
+    for k in DESPESA:
+        r[k] = -g(k)
+    r['fin_rec'] = g('fin_rec')
+    r['rl'] = r['receita'] + r['impostos'] + r['descontos']
+    r['lb'] = r['rl'] + r['compras'] + r['importacao'] + r['frete'] + r['beneficiamento']
+    r['mc'] = r['lb'] + r['variaveis']
+    r['ro'] = r['mc'] + r['fixas']
+    r['rliq'] = r['ro'] + r['fin_desp'] + r['fin_rec']
+    r['rfinal'] = r['rliq'] + r['socios'] + r['investimentos']
+    return r
+
+
+def _pct(v, base):
+    return (v / base) if base else None
+
+
+def montar_dre(meses, regime='competencia'):
+    """Mesmo formato da DRE da Tabela Auditoria: {modo, estrutura:[{linha,tipo,key,valor,pct|meses,total}], meses}.
+    Acumulado (1 mês ou ?acumulado=1) traz também o mesmo período do ano anterior (análise horizontal)."""
+    with _conn() as c:
+        cur = c.cursor()
+        vals = dre_valores(cur, meses, regime)
+        ant = dre_valores(cur, [(a - 1, m) for a, m in meses], regime)
+        classificado = _classificacao(cur, meses, regime)
+    por_mes = {k: _subtotais(v) for k, v in vals.items()}
+    total = _subtotais(_somar(vals.values()))
+    total_ant = _subtotais(_somar(ant.values()))
+    rb, rb_ant = total['receita'], total_ant['receita']
+    estrutura = []
+    for linha, tipo, key in DRE_LINHAS:
+        item = {'linha': linha, 'tipo': tipo, 'key': key,
+                'valor': total[key], 'pct': _pct(total[key], rb),
+                'ant': total_ant[key], 'pct_ant': _pct(total_ant[key], rb_ant),
+                'var': ((total[key] - total_ant[key]) / abs(total_ant[key])) if total_ant[key] else None}
+        if len(meses) > 1:
+            item['meses'] = [{'valor': por_mes[k][key], 'pct': _pct(por_mes[k][key], por_mes[k]['receita'])}
+                             for k in sorted(por_mes)]
+            item['total'], item['total_pct'] = total[key], _pct(total[key], rb)
+        estrutura.append(item)
+    nomes = [f"{MESES_ABREV[m - 1]}/{str(a)[2:]}" for a, m in sorted(por_mes)]
+    return {'ok': True, 'modo': 'mensal' if len(meses) > 1 else 'acumulado', 'regime': regime,
+            'meses': nomes, 'chaves': [f'{a}-{m:02d}' for a, m in sorted(por_mes)],
+            'estrutura': estrutura, 'classificado': classificado}
+
+
+MESES_ABREV = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+
+
+def _somar(dicts):
+    s = defaultdict(float)
+    for d in dicts:
+        for k, v in d.items():
+            s[k] += v
+    return s
+
+
+def _intervalo(meses):
+    meses = sorted(meses)
+    d0 = date(meses[0][0], meses[0][1], 1)
+    a, m = meses[-1]
+    return d0, date(a + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+
+
+def _classificacao(cur, meses, regime):
+    """% do que saiu (pagamentos) que tem conta gerencial — o termômetro da confiança do DRE."""
+    contas, _ = _contas(cur)
+    d0, d1 = _intervalo(meses)
+    col, extra = _filtro_regime(regime)
+    cur.execute(f"""SELECT cta, sum(valor) FROM ({_SQL_LANC}) l
+                    WHERE mov = 'E' AND {col} BETWEEN %s AND %s AND {extra} GROUP BY 1""", (d0, d1))
+    tot = sem = 0.0
+    for cta, v in cur.fetchall():
+        v = float(v or 0)
+        tot += v
+        if not cta or contas.get(cta, ('', '', 'sem_conta'))[2] == 'sem_conta':
+            sem += v
+    return {'pago': tot, 'sem_conta': sem, 'pct_classificado': (1 - sem / tot) if tot else None}
+
+
+def dre_detalhe(meses, regime='competencia', linha=None):
+    """Despesas/receitas do período por linha do DRE → conta gerencial (com o total de cada uma)."""
+    with _conn() as c:
+        cur = c.cursor()
+        contas, _ = _contas(cur)
+        d0, d1 = _intervalo(meses)
+        col, extra = _filtro_regime(regime)
+        cur.execute(f"""SELECT mov, cta, sum(valor), count(*) FROM ({_SQL_LANC}) l
+                        WHERE {col} BETWEEN %s AND %s AND {extra} GROUP BY 1, 2""", (d0, d1))
+        grupos = defaultdict(lambda: {'total': 0.0, 'contas': defaultdict(lambda: {'total': 0.0, 'n': 0})})
+        for mov, cta, v, n in cur.fetchall():
+            k, nome, ln = contas.get(cta, ('', 'Sem conta', 'sem_conta')) if cta else ('', 'Sem conta', 'sem_conta')
+            if ln == 'sem_conta' and mov == 'S':
+                continue                                     # entrada sem conta = recebimento (já está na receita)
+            if ln in ('receita_venda', 'fora') or (linha and ln != linha):
+                continue
+            val = _sinal(ln, mov) * float(v or 0)
+            g = grupos[ln]
+            g['total'] += val
+            cc = g['contas'][(cta if ln != 'sem_conta' else 0, k, nome if ln != 'sem_conta' else 'Sem conta')]
+            cc['total'] += val
+            cc['n'] += n
+    lista = []
+    for ln, g in grupos.items():
+        cts = [{'cta': cta, 'codigo': k, 'nome': nome, 'total': d['total'], 'n': d['n']}
+               for (cta, k, nome), d in g['contas'].items() if abs(d['total']) > 0.005]
+        cts.sort(key=lambda x: -abs(x['total']))
+        lista.append({'key': ln, 'linha': ROTULO.get(ln, ln), 'total': g['total'], 'contas': cts})
+    ordem = {k: i for i, (_, _, k) in enumerate(DRE_LINHAS)}
+    lista.sort(key=lambda x: ordem.get(x['key'], 99))
+    return {'ok': True, 'grupos': lista}
+
+
+def dre_lancamentos(meses, regime, linha, cta, limite=200):
+    """Lançamentos de uma conta (ou da linha 'sem conta') no período — o fundo do drill."""
+    with _conn() as c:
+        cur = c.cursor()
+        contas, _ = _contas(cur)
+        d0, d1 = _intervalo(meses)
+        col, extra = _filtro_regime(regime)
+        if linha == 'sem_conta':
+            alvo = [k for k, v in contas.items() if v[2] == 'sem_conta'] + [0]
+            filtro, args = "mov = 'E' AND cta = ANY(%s)", [alvo]
+        else:
+            filtro, args = 'cta = %s', [cta]
+        cur.execute(f"""SELECT origem, mov, {col}, pessoa, hist, valor FROM ({_SQL_LANC}) l
+                        WHERE {col} BETWEEN %s AND %s AND {extra} AND {filtro}
+                        ORDER BY valor DESC LIMIT %s""", [d0, d1] + args + [limite])
+        ORIG = {'bx': 'Título pago', 'ab': 'Título em aberto', 'cx': 'Caixa'}
+        return {'ok': True, 'itens': [{'origem': ORIG.get(o, o), 'mov': mv, 'data': d.isoformat() if d else None,
+                                       'pessoa': p or '', 'hist': (h or '').strip(), 'valor': float(v or 0)}
+                                      for o, mv, d, p, h, v in cur.fetchall()]}
+
+
+def anos_disponiveis():
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute("SELECT DISTINCT extract(year FROM dtsaida)::int FROM faturamento_vendas ORDER BY 1")
+        return [r[0] for r in cur.fetchall()]
+
+
+# ─────────────────────────── Posição (fluxo de caixa) ───────────────────────────
+def _semana(d):
+    return d - timedelta(days=d.weekday())
+
+
+def posicao():
+    h = hoje()
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute("""SELECT mov_fat, vencto_fat::date, saldo_fat, nom_pess, coalesce(nullif(trim(hist_fat), ''), nom_cta, ''),
+                              num_fat, cod_estab
+                       FROM redsis_faturas WHERE coalesce(saldo_fat, 0) > 0 AND mov_fat IN ('S', 'E')""")
+        titulos = cur.fetchall()
+        # realizado 12 meses: tudo que passou pelo banco (títulos + caixa sem título), sem transferência
+        d0 = date(h.year - 1, h.month, 1)
+        cur.execute(f"""SELECT date_trunc('month', d_caixa)::date, mov, sum(valor) FROM ({_SQL_LANC}) l
+                        WHERE origem <> 'ab' AND d_caixa BETWEEN %s AND %s GROUP BY 1, 2""", (d0, h))
+        real = defaultdict(lambda: {'recebido': 0.0, 'pago': 0.0})
+        for mes, mov, v in cur.fetchall():
+            real[mes]['recebido' if mov == 'S' else 'pago'] += float(v or 0)
+        # importação paga nos últimos 3 meses fechados: não tem título, então não entra na projeção
+        contas, _ = _contas(cur)
+        imp = [k for k, v in contas.items() if v[2] == 'importacao']
+        ini3 = date(h.year, h.month, 1) - timedelta(days=1)
+        ini3 = date(ini3.year, ini3.month, 1)
+        for _ in range(2):
+            ini3 = date(ini3.year - (ini3.month == 1), (ini3.month - 2) % 12 + 1, 1)
+        cur.execute(f"""SELECT coalesce(sum(valor), 0) FROM ({_SQL_LANC}) l
+                        WHERE origem = 'cx' AND mov = 'E' AND cta = ANY(%s) AND d_caixa >= %s AND d_caixa < %s""",
+                    (imp, ini3, date(h.year, h.month, 1)))
+        imp_media = float(cur.fetchone()[0] or 0) / 3
+
+    sem0 = _semana(h)
+    semanas = [{'ini': (sem0 + timedelta(weeks=i)).isoformat(), 'entrada': 0.0, 'saida': 0.0} for i in range(13)]
+    atrasado = {'entrada': 0.0, 'saida': 0.0}
+    tot = {'receber': 0.0, 'receber_vencido': 0.0, 'receber_30': 0.0, 'pagar': 0.0, 'pagar_vencido': 0.0,
+           'entra_30': 0.0, 'sai_30': 0.0, 'receber_vencido_30': 0.0}
+    agenda = []
+    for mov, venc, saldo, pessoa, hist, num, estab in titulos:
+        v = float(saldo or 0)
+        lado = 'entrada' if mov == 'S' else 'saida'
+        if mov == 'S':
+            tot['receber'] += v
+        else:
+            tot['pagar'] += v
+        if venc is None or venc < h:
+            atrasado[lado] += v
+            if mov == 'S':
+                tot['receber_vencido'] += v
+                if venc is None or (h - venc).days > 30:
+                    tot['receber_vencido_30'] += v
+            else:
+                tot['pagar_vencido'] += v
+            continue
+        if (venc - h).days <= 30:
+            tot['entra_30' if mov == 'S' else 'sai_30'] += v
+        i = (venc - sem0).days // 7
+        if 0 <= i < 13:
+            semanas[i][lado] += v
+        if (venc - h).days <= 7:
+            agenda.append({'data': venc.isoformat(), 'tipo': 'receber' if mov == 'S' else 'pagar', 'pessoa': pessoa or '',
+                           'hist': (hist or '').strip(), 'num': num, 'valor': v})
+    agenda.sort(key=lambda x: (x['data'], x['tipo'], -x['valor']))
+    meses_real = []
+    for i in range(12, -1, -1):
+        a, m = h.year, h.month - i
+        while m <= 0:
+            m += 12; a -= 1
+        r = real.get(date(a, m, 1), {'recebido': 0.0, 'pago': 0.0})
+        meses_real.append({'mes': f'{MESES_ABREV[m - 1]}/{str(a)[2:]}', 'parcial': i == 0, **r})
+    return {'ok': True, 'hoje': h.isoformat(), 'totais': tot, 'semanas': semanas, 'atrasado': atrasado,
+            'agenda': agenda, 'realizado': meses_real, 'importacao_media_mes': imp_media}
+
+
+def vencidos(mov, limite=30):
+    """Maiores títulos vencidos (a receber ou a pagar)."""
+    h = hoje()
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute("""SELECT nom_pess, num_fat, vencto_fat::date, saldo_fat, coalesce(nomvend_pess, ''),
+                              coalesce(nullif(trim(hist_fat), ''), nom_cta, '')
+                       FROM redsis_faturas WHERE mov_fat = %s AND coalesce(saldo_fat, 0) > 0 AND vencto_fat::date < %s
+                       ORDER BY saldo_fat DESC LIMIT %s""", (mov, h, limite))
+        return [{'pessoa': p or '', 'num': n, 'venc': v.isoformat() if v else None,
+                 'dias': (h - v).days if v else None, 'valor': float(s or 0), 'vendedor': vd, 'hist': (hi or '').strip()}
+                for p, n, v, s, vd, hi in cur.fetchall()]
+
+
+# ─────────────────────────── Receber e inadimplência ───────────────────────────
+FAIXAS = [('a_vencer', 'A vencer', None, 0), ('1_30', '1–30 dias', 1, 30), ('31_60', '31–60', 31, 60),
+          ('61_90', '61–90', 61, 90), ('91_180', '91–180', 91, 180), ('180', '180+ dias', 181, None)]
+
+
+def _faixa(dias):
+    if dias <= 0:
+        return 'a_vencer'
+    for k, _, lo, hi in FAIXAS[1:]:
+        if dias >= lo and (hi is None or dias <= hi):
+            return k
+    return '180'
+
+
+def receber(filial=None, vendedor=None):
+    h = hoje()
+    w, args = ["mov_fat = 'S'", "coalesce(saldo_fat, 0) > 0"], []
+    if filial:
+        w.append('cod_estab = %s'); args.append(int(filial))
+    if vendedor:
+        w.append('coalesce(codvend_pess, 0) = %s'); args.append(int(vendedor))
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT cod_pess, nom_pess, vencto_fat::date, saldo_fat, coalesce(codvend_pess, 0),
+                               coalesce(nullif(trim(nomvend_pess), ''), 'SEM VENDEDOR'), cod_estab,
+                               coalesce(nullif(trim(cobr_fat), ''), '—')
+                        FROM redsis_faturas WHERE {' AND '.join(w)}""", args)
+        tit = cur.fetchall()
+        # desempenho de recebimento nos últimos 12 meses (o que de fato foi pago)
+        wb, ab = ["mov_fat = 'S'", 'dtpagto_fat::date BETWEEN %s AND %s', 'coalesce(vrpago_fat, 0) > 0',
+                  "dtemiss_fat >= '2010-01-01'", "vencto_fat >= '2010-01-01'"], [h - timedelta(days=365), h]
+        if filial:
+            wb.append('cod_estab = %s'); ab.append(int(filial))
+        if vendedor:
+            wb.append('coalesce(codvend_pess, 0) = %s'); ab.append(int(vendedor))
+        cur.execute(f"""SELECT sum(vrpago_fat * least(greatest(dtpagto_fat::date - dtemiss_fat::date, 0), 720)),
+                               sum(vrpago_fat * least(greatest(dtpagto_fat::date - vencto_fat::date, 0), 720)),
+                               sum(vrpago_fat) FILTER (WHERE dtpagto_fat::date <= vencto_fat::date + 3),
+                               sum(vrpago_fat)
+                        FROM redsis_faturbx WHERE {' AND '.join(wb)}""", ab)
+        s_prazo, s_atraso, em_dia, pago = (float(x or 0) for x in cur.fetchone())
+        # última compra (Comercial) e telefone de cada devedor
+        cods = sorted({t[0] for t in tit if t[0]})
+        ult, fone = {}, {}
+        if cods:
+            cur.execute("SELECT codcli, max(dtsaida) FROM faturamento_vendas WHERE codoper = 'S' AND codcli = ANY(%s) GROUP BY 1",
+                        (cods,))
+            ult = {a: b for a, b in cur.fetchall()}
+            cur.execute("""SELECT cod_pess, coalesce(nullif(trim(celular_pess), ''), nullif(trim(fone_pess), ''),
+                                  nullif(trim(celular2_pess), ''), nullif(trim(fone2_pess), ''))
+                           FROM redsis_pessoas WHERE cod_pess = ANY(%s)""", (cods,))
+            fone = {a: b for a, b in cur.fetchall() if b}
+        cur.execute("SELECT cod_estab, coalesce(nullif(trim(fant_estb), ''), nom_estb) FROM redsis_estab")
+        filiais = {a: (b or '').strip() for a, b in cur.fetchall()}
+
+    faixas = {k: {'key': k, 'rotulo': r, 'valor': 0.0, 'n': 0} for k, r, _, _ in FAIXAS}
+    dev = {}
+    por = {'vendedor': defaultdict(lambda: [0.0, 0.0]), 'filial': defaultdict(lambda: [0.0, 0.0]),
+           'cobranca': defaultdict(lambda: [0.0, 0.0])}
+    total = venc = venc30 = 0.0
+    for cod, nome, vct, saldo, cv, nv, est, cob in tit:
+        v = float(saldo or 0)
+        dias = (h - vct).days if vct else 9999
+        fx = _faixa(dias)
+        faixas[fx]['valor'] += v; faixas[fx]['n'] += 1
+        total += v
+        venceu = dias > 0
+        for dim, chave in (('vendedor', nv), ('filial', filiais.get(est, f'Filial {est}')), ('cobranca', cob)):
+            por[dim][chave][0] += v
+            if venceu:
+                por[dim][chave][1] += v
+        if not venceu:
+            continue
+        venc += v
+        if dias > 30:
+            venc30 += v
+        d = dev.setdefault(cod, {'cod': cod, 'cliente': nome or '', 'vendedor': nv, 'vencido': 0.0, 'n': 0,
+                                 'maior_atraso': 0, 'a_vencer': 0.0})
+        d['vencido'] += v; d['n'] += 1; d['maior_atraso'] = max(d['maior_atraso'], dias)
+    for cod, nome, vct, saldo, *_ in tit:
+        if cod in dev and vct and vct >= h:
+            dev[cod]['a_vencer'] += float(saldo or 0)
+    perda = faixas['180']['valor']
+    v31_180 = sum(faixas[k]['valor'] for k in ('31_60', '61_90', '91_180'))
+    devedores = sorted(dev.values(), key=lambda x: -x['vencido'])
+    for d in devedores:
+        u = ult.get(d['cod'])
+        d['ultima_compra'] = u.isoformat() if u else None
+        d['comprando'] = bool(u and (h - u).days <= 90)
+        d['fone'] = fone.get(d['cod'])
+    quebras = {dim: sorted([{'nome': k, 'aberto': a, 'vencido': b, 'pct': (b / a) if a else 0} for k, (a, b) in m.items()],
+                           key=lambda x: -x['vencido'])
+               for dim, m in por.items()}
+    return {'ok': True, 'hoje': h.isoformat(),
+            'kpis': {'carteira': total, 'vencido': venc, 'vencido_30': venc30,
+                     # inadimplência "viva" (31–180 dias); o que passou de 180 é provável perda e vai à parte,
+                     # senão título de 10 anos atrás infla o índice e esconde a piora recente
+                     'inadimplencia': (v31_180 / total) if total else None, 'vencido_31_180': v31_180, 'perda': perda,
+                     'pmr': (s_prazo / pago) if pago else None, 'atraso_medio': (s_atraso / pago) if pago else None,
+                     'pct_em_dia': (em_dia / pago) if pago else None, 'recebido_12m': pago,
+                     'devedores': len(devedores),
+                     'comprando_devendo': sum(1 for d in devedores if d['comprando']),
+                     'comprando_devendo_valor': sum(d['vencido'] for d in devedores if d['comprando'])},
+            'faixas': list(faixas.values()), 'devedores': devedores[:300], 'quebras': quebras}
+
+
+def opcoes_receber():
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute("""SELECT DISTINCT f.cod_estab, coalesce(nullif(trim(e.fant_estb), ''), e.nom_estb)
+                       FROM redsis_faturas f LEFT JOIN redsis_estab e USING (cod_estab) WHERE f.mov_fat = 'S' ORDER BY 1""")
+        filiais = [{'cod': a, 'nome': (b or f'Filial {a}').strip()} for a, b in cur.fetchall()]
+        cur.execute("""SELECT codvend_pess, max(trim(nomvend_pess)) FROM redsis_faturas
+                       WHERE mov_fat = 'S' AND coalesce(codvend_pess, 0) > 0 GROUP BY 1 ORDER BY 2""")
+        vend = [{'cod': a, 'nome': b or f'Vendedor {a}'} for a, b in cur.fetchall()]
+    return {'ok': True, 'filiais': filiais, 'vendedores': vend}
+
+
+def ultima_carga():
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute("SELECT max(fim) FROM redsis_carga WHERE ok")
+        r = cur.fetchone()[0]
+        return r.isoformat() if r else None

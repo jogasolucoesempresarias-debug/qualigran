@@ -74,6 +74,22 @@ filtros diferentes). Código: `receita.py` (SQL, só modo Postgres), `receita.ht
 - O extrator grava no `faturamento_vendas` as colunas `desconto`, `seguro`, `outras_desp`, `cobranca`, `cidade`,
   `cod_ibge` e `uf_cliente` (cidade e UF do cadastro; o IBGE só quando a UF do município bate com a do cliente).
 
+## Módulo Financeiro (13/12/2026)
+Área própria, como a Gestão de Estoque: pacote `financeiro/` (blueprint `/financeiro`), área `financeiro` no cadastro do
+usuário (Admin), cartão no portal e menu lateral próprio. Só existe com `financeiro` no `MODULOS`.
+- **Posição** (`/financeiro/`): a receber/a pagar, próximos 30 dias, fluxo projetado de 13 semanas pelo vencimento (com
+  saldo em conta digitado e guardado no navegador), agenda de 7 dias, realizado recebido × pago e maiores atrasados.
+- **Receber** (`/financeiro/receber`): aging, inadimplência 31–180 dias, provável perda (180+), prazo médio de
+  recebimento real, atraso médio, devedores com "ainda comprando" (cruza com a venda) e WhatsApp/ligar; quebra por
+  vendedor, filial e cobrança.
+- **DRE** (`/financeiro/dre`): desenho da DRE da Tabela Auditoria (chips de ano/mês, mês a mês ou acumulado × ano
+  anterior, cascata, composição, Pareto, detalhamento linha → conta → lançamento). Competência ou caixa.
+- Regras em `financeiro/dados.py` (`REGRAS`, `classificar`): plano gerencial do ERP por prefixo; contêiner/invoice =
+  importação (pelo caixa); conta de banco = conta sem código com nome de banco/caixa; sem conta fica fora do resultado.
+- Lê `redsis_faturas`, `redsis_faturbx`, `redsis_caixa`, `redsis_conta`, `redsis_cobranca` (o extrator grava).
+- O `joga-header.js` não aplica o modo sem custo nem os rótulos da rocha em `/financeiro` ("Custo" e "Fornecedor" lá
+  são os termos certos).
+
 ## Levar uma melhoria do produto para cá
 É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
 tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.

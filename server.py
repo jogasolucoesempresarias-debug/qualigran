@@ -269,7 +269,9 @@ def admin_required(f):
 # fica com 1 área efetiva e cai direto no Compras, sem nenhum caso especial no código.
 MODULOS = [m.strip() for m in os.getenv('MODULOS', 'comercial,compras').split(',') if m.strip()]
 
-AREAS_VALIDAS = ('comercial', 'compras')
+AREAS_VALIDAS = ('comercial', 'compras', 'financeiro')
+# Endereço de entrada de cada área (o Comercial é a raiz).
+HOME_AREA = {'comercial': '/', 'compras': '/estoque/', 'financeiro': '/financeiro/'}
 
 
 def normalizar_areas(bruto):
@@ -304,10 +306,10 @@ def destino_pos_login():
     if not efetivas:
         return None                     # sem área contratada/liberada — chamador trata
     if len(efetivas) == 1:
-        return '/estoque/' if efetivas[0] == 'compras' else '/'
+        return HOME_AREA.get(efetivas[0], '/')
     padrao = session.get('area_padrao') or 'portal'
-    if padrao in ('comercial', 'compras'):
-        return '/estoque/' if padrao == 'compras' else '/'
+    if padrao in efetivas:
+        return HOME_AREA.get(padrao, '/')
     return '/portal'
 
 
@@ -338,6 +340,26 @@ else:
     # Módulo não contratado: nem entra no mapa de rotas. /estoque/* devolve 404 — não existe,
     # em vez de "existe mas você não pode", que já entregaria informação sobre o produto.
     print('[MODULOS] Compras desativado nesta instância — blueprint /estoque não registrado.')
+
+
+# ── Módulo Financeiro (Qualigran) ── mesmo desenho do Estoque: pacote autocontido, guarda atada aqui.
+from financeiro import bp as financeiro_bp
+
+
+@financeiro_bp.before_request
+def _guard_financeiro():
+    """Login + acesso à área Financeiro, para tudo sob /financeiro."""
+    negado = login_required(lambda: None)()
+    if negado is not None:
+        return negado
+    if not tem_area('financeiro'):
+        if '/api/' in request.path:
+            return jsonify({'ok': False, 'error': 'Sem acesso ao módulo Financeiro'}), 403
+        return Response('Sem acesso ao módulo Financeiro', status=403)
+
+
+if 'financeiro' in MODULOS:
+    app.register_blueprint(financeiro_bp)
 
 
 # ── Guarda de módulo do Comercial ──
@@ -384,7 +406,7 @@ def _guard_comercial():
     pelo guard do blueprint; aqui é o espelho que faltava.
     """
     p = request.path
-    if _rota_neutra(p) or p.startswith('/static/') or p.startswith('/estoque'):
+    if _rota_neutra(p) or p.startswith('/static/') or p.startswith('/estoque') or p.startswith('/financeiro'):
         return
 
     # 1) Módulo não contratado nesta instância
@@ -392,7 +414,8 @@ def _guard_comercial():
         # A raiz é o endereço que o usuário digita. Num cliente que só tem Compras ela deve
         # levar ao produto, não a um 404 — 404 na home passa impressão de sistema quebrado.
         if p == '/':
-            return redirect('/estoque/' if 'compras' in MODULOS else '/login')
+            outra = next((HOME_AREA[m] for m in MODULOS if m in HOME_AREA and m != 'comercial'), '/login')
+            return redirect(outra)
         if '/api/' in p:
             return jsonify({'ok': False, 'error': 'Módulo Comercial não contratado'}), 404
         return Response('Módulo Comercial não contratado', status=404)
@@ -1626,7 +1649,7 @@ def portal_page():
 @app.route('/api/me/area-padrao', methods=['PUT'])
 @login_required
 def set_area_padrao():
-    """Grava o 'fixar' do portal: 'portal' (perguntar sempre) | 'comercial' | 'compras'."""
+    """Grava o 'fixar' do portal: 'portal' (perguntar sempre) | 'comercial' | 'compras' | 'financeiro'."""
     valor = (request.get_json() or {}).get('area_padrao', 'portal')
     if valor not in ('portal',) + AREAS_VALIDAS:
         return jsonify({'ok': False, 'error': 'Área inválida'}), 400

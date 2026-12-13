@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — DRE gerencial</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<link rel="stylesheet" href="/static/financeiro.css">
+<script src="/static/financeiro.js"></script>
+<style>
+  /* filtros de período (mesmo desenho da DRE da Tabela Auditoria) */
+  .periodo { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; margin-bottom: 14px; }
+  .linha-f { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; flex-wrap: wrap; }
+  .rot { font-size: .66rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; min-width: 54px; }
+  .chip { padding: 5px 11px; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; color: var(--text-dim);
+    font: inherit; font-size: .76rem; font-weight: 500; cursor: pointer; user-select: none; margin: 2px 2px 2px 0; }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .chip.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); border-color: var(--accent); color: var(--sobre-accent); font-weight: 700; }
+  .chip-acao { background: transparent; border: none; color: var(--text-dim); font: inherit; font-size: .72rem; cursor: pointer; text-decoration: underline; }
+  .chip-acao:hover { color: var(--accent); }
+  .aplicar { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+  .info-modo { margin-left: auto; font-size: .74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+
+  /* tabela da DRE */
+  .dre-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 4px; overflow-x: auto; margin-bottom: 14px; }
+  table.dre { width: 100%; border-collapse: collapse; font-size: .84rem; }
+  table.dre thead th { padding: 11px 12px; text-align: right; color: var(--text-dim); font-size: .68rem; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .05em; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 2; white-space: nowrap; }
+  table.dre thead th:first-child { text-align: left; }
+  table.dre tbody td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--border); font-family: 'JetBrains Mono', monospace; font-size: .8rem; white-space: nowrap; }
+  table.dre tbody td:first-child { text-align: left; font-family: 'DM Sans', sans-serif; font-weight: 500;
+    position: sticky; left: 0; background: var(--surface); z-index: 1; }
+  table.dre thead th:first-child { position: sticky; left: 0; z-index: 3; }
+  table.dre tr.Subtotal td:first-child { background: var(--surface2); }
+  table.dre tr.Subtotal { background: rgba(var(--accent-rgb), .05); }
+  table.dre tr.Subtotal td { font-weight: 700; }
+  table.dre tr.Subtotal td:first-child { color: var(--accent); }
+  table.dre tr.Receita td { font-weight: 700; }
+  table.dre tr.Grupo td:first-child { padding-left: 24px; color: var(--text); }
+  table.dre tr.clic { cursor: pointer; }
+  table.dre tr.clic:hover { background: rgba(var(--accent-rgb), .06); }
+  table.dre tr.clic td:first-child::after { content: ' →'; opacity: 0; color: var(--accent); transition: opacity .15s; }
+  table.dre tr.clic:hover td:first-child::after { opacity: 1; }
+  table.dre tr.Info td { color: var(--text-dim); font-style: italic; border-top: 2px dashed var(--border); }
+  table.dre .pct { color: var(--text-dim); font-size: .74rem; }
+  table.dre .neg { color: var(--red); }
+  table.dre .pos { color: var(--green); }
+  table.dre .col-total { background: rgba(var(--accent-rgb), .04); border-left: 2px solid rgba(var(--accent-rgb), .3); font-weight: 600; }
+  table.dre .sep { border-left: 1px solid rgba(var(--text-dim-rgb), .3); }
+  table.dre.compact { font-size: .72rem; } table.dre.compact tbody td { padding: 6px 7px; font-size: .7rem; } table.dre.compact thead th { padding: 7px; font-size: .6rem; }
+  .var-up { color: var(--green); } .var-dn { color: var(--red); }
+
+  /* detalhamento: linha da DRE → contas → lançamentos (linha que expande) */
+  .det-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .det-row:hover { background: rgba(var(--accent-rgb), .04); }
+  .det-row .nome { display: flex; align-items: center; gap: 10px; font-size: .86rem; font-weight: 600; }
+  .det-row .nome::before { content: '+'; display: inline-grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--border); border-radius: 3px; font-size: .8rem; color: var(--text-dim); }
+  .det-row.aberto .nome::before { content: '−'; color: var(--accent); border-color: var(--accent); }
+  .det-row .valor { font-family: 'JetBrains Mono', monospace; font-weight: 600; font-size: .84rem; }
+  .det-contas { display: none; background: rgba(var(--sombra-rgb), .12); }
+  .det-contas.aberto { display: block; }
+  .conta-row { display: grid; grid-template-columns: 90px 1fr 70px 130px 60px; gap: 10px; align-items: center; padding: 7px 16px 7px 44px;
+    border-bottom: 1px solid var(--border); font-size: .78rem; cursor: pointer; }
+  .conta-row:hover { color: var(--accent); }
+  .conta-row .cod { font-family: 'JetBrains Mono', monospace; color: var(--text-dim); font-size: .72rem; }
+  .conta-row .n, .conta-row .v, .conta-row .p { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  .conta-row .n, .conta-row .p { color: var(--text-dim); font-size: .72rem; }
+  .lanc { display: none; padding: 4px 16px 10px 60px; border-bottom: 1px solid var(--border); }
+  .lanc.aberto { display: block; }
+  .lanc table.t { font-size: .74rem; }
+</style>
+</head>
+<body data-page="fin-dre">
+<div class="pagina">
+  <div class="top-bar" data-joga-header data-titulo="DRE gerencial"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div class="contexto">
+    <span id="ctxRegime"><b>A empresa dá lucro?</b> Receita pela nota (mesma régua do Comercial) e despesa pela emissão do título.</span>
+    <span id="ctxClass"></span>
+  </div>
+
+  <div class="periodo">
+    <div class="linha-f"><span class="rot">Ano</span><div id="chipsAnos"></div></div>
+    <div class="linha-f"><span class="rot">Mês</span><div id="chipsMeses"></div>
+      <button class="chip-acao" onclick="todosMeses()">todos</button></div>
+    <div class="linha-f"><span class="rot">Atalhos</span>
+      <button class="chip" onclick="atalho('ano')" title="Janeiro até o último mês fechado">Ano até o mês fechado</button>
+      <button class="chip" onclick="atalho('ano_corrente')" title="Inclui o mês corrente, ainda parcial">Ano com o mês atual</button>
+      <button class="chip" onclick="atalho('12m')">12 meses fechados</button>
+      <button class="chip" onclick="atalho('ano_ant')">Ano anterior</button>
+      <button class="chip" onclick="atalho('mes')">Último mês fechado</button>
+    </div>
+    <div class="aplicar">
+      <div class="seg" id="segRegime">
+        <button data-r="competencia" class="on" title="Receita pela nota; despesa pela emissão do título (pago + em aberto)">Competência</button>
+        <button data-r="caixa" title="O que de fato entrou e saiu do banco no mês">Caixa</button>
+      </div>
+      <div class="seg" id="segModo">
+        <button data-m="mensal" class="on" title="Uma coluna por mês e o total">Mês a mês</button>
+        <button data-m="acumulado" title="Total do período comparado ao mesmo período do ano anterior">Acumulado × ano anterior</button>
+      </div>
+      <button class="btn primario" id="btnAplicar" onclick="carregar()">Aplicar</button>
+      <div class="info-modo" id="infoModo"></div>
+    </div>
+  </div>
+
+  <div class="kpis" id="kpis"></div>
+  <div id="conteudo"><div class="status-box">Escolha o período e clique em Aplicar</div></div>
+
+  <div class="grade" id="graficos" style="display:none">
+    <div class="card c7"><h3>Cascata do resultado</h3><div class="leitura" id="leWf"></div><div class="canvas alto"><canvas id="gWf"></canvas></div></div>
+    <div class="card c5"><h3>Para onde vai o dinheiro</h3><div class="leitura" id="leDonut"></div><div class="canvas alto"><canvas id="gDonut"></canvas></div></div>
+    <div class="card c12" id="cardMensal"><h3>Mês a mês</h3><div class="leitura" id="leMensal"></div><div class="canvas"><canvas id="gMensal"></canvas></div></div>
+    <div class="card c12"><h3>Pareto das contas de despesa</h3><div class="leitura" id="lePareto"></div><div class="canvas alto"><canvas id="gPareto"></canvas></div></div>
+    <div class="card c12">
+      <h3>Detalhamento <span class="dim mono" id="detTotal"></span></h3>
+      <div class="leitura">Clique numa linha para ver as contas; clique na conta para ver os lançamentos.</div>
+      <div id="detalhe"></div>
+    </div>
+    <div class="card c12 nota" id="ressalvas">
+      <b>Como ler.</b> Competência: a receita é a venda faturada (data de saída da nota, a mesma do Comercial) e a despesa é o título pela
+      data de emissão (o que já foi pago + o que está em aberto). Caixa: o que entrou e saiu do banco no mês.
+      <b>Importação</b> não tem título no ERP (o contêiner é pago direto do banco): entra pela data do pagamento nos dois regimes.
+      O ERP não tem custo por produto, então este é o DRE da empresa, não por material.
+      <b>Pagamentos sem conta</b> ficam fora do resultado e aparecem na última linha: classificar no ERP melhora o DRE na origem.
+      Empréstimos, transferências entre contas e movimentos transitórios não são resultado e ficam de fora.
+    </div>
+  </div>
+</div>
+
+<script>
+const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+const anos = new Set(), meses = new Set();
+let ANOS = [], HOJE = new Date(), regime = 'competencia', modo = 'mensal', lista = [], DRE = null;
+
+function chips() {
+  document.getElementById('chipsAnos').innerHTML = ANOS.map(a =>
+    `<button class="chip ${anos.has(a) ? 'on' : ''}" onclick="alterna(anos, ${a})">${a}</button>`).join('');
+  document.getElementById('chipsMeses').innerHTML = MESES.map((m, i) =>
+    `<button class="chip ${meses.has(i + 1) ? 'on' : ''}" onclick="alterna(meses, ${i + 1})">${m}</button>`).join('');
+}
+function alterna(set, v) { set.has(v) ? set.delete(v) : set.add(v); chips(); }
+function todosMeses() { const tudo = meses.size === 12; meses.clear(); if (!tudo) for (let i = 1; i <= 12; i++) meses.add(i); chips(); }
+
+// Seleção livre (ano × mês) e atalhos que montam uma lista explícita de meses
+let listaAtalho = null;
+function atalho(t) {
+  const y = HOJE.getFullYear(), m = HOJE.getMonth() + 1;
+  let l = [];
+  if (t === 'ano') { const ult = m === 1 ? 1 : m - 1; for (let i = 1; i <= ult; i++) l.push([y, i]); }
+  else if (t === 'ano_corrente') for (let i = 1; i <= m; i++) l.push([y, i]);
+  else if (t === 'ano_ant') for (let i = 1; i <= 12; i++) l.push([y - 1, i]);
+  else if (t === '12m') { for (let k = 12; k >= 1; k--) { const d = new Date(y, m - 1 - k, 1); l.push([d.getFullYear(), d.getMonth() + 1]); } }
+  else if (t === 'mes') { const d = new Date(y, m - 2, 1); l.push([d.getFullYear(), d.getMonth() + 1]); }
+  anos.clear(); meses.clear(); l.forEach(([a, mm]) => { anos.add(a); meses.add(mm); });
+  listaAtalho = l; chips();
+  if (t === 'mes') setModo('acumulado');
+  carregar();
+}
+function selecionados() {
+  if (listaAtalho) { const l = listaAtalho; listaAtalho = null; return l; }
+  const l = [];
+  [...anos].sort().forEach(a => [...meses].sort((x, y) => x - y).forEach(m => {
+    if (a < HOJE.getFullYear() || m <= HOJE.getMonth() + 1) l.push([a, m]);
+  }));
+  return l;
+}
+document.querySelectorAll('#chipsAnos, #chipsMeses').forEach(el => el.addEventListener('click', () => { listaAtalho = null; }));
+
+function setRegime(r) { regime = r; document.querySelectorAll('#segRegime button').forEach(b => b.classList.toggle('on', b.dataset.r === r)); }
+function setModo(m) { modo = m; document.querySelectorAll('#segModo button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
+document.querySelectorAll('#segRegime button').forEach(b => b.onclick = () => { setRegime(b.dataset.r); if (lista.length) carregar(true); });
+document.querySelectorAll('#segModo button').forEach(b => b.onclick = () => { setModo(b.dataset.m); if (DRE) renderTabela(); });
+
+const qs = () => `meses=${lista.map(([a, m]) => `${a}-${String(m).padStart(2, '0')}`).join(',')}&regime=${regime}`;
+
+async function carregar(mesmaLista) {
+  if (!mesmaLista) lista = selecionados();
+  if (!lista.length) { document.getElementById('conteudo').innerHTML = '<div class="status-box erro">Selecione ao menos 1 ano e 1 mês</div>'; return; }
+  if (lista.length > 36) { document.getElementById('conteudo').innerHTML = '<div class="status-box erro">No máximo 36 meses por vez</div>'; return; }
+  const btn = document.getElementById('btnAplicar'); btn.disabled = true;
+  document.getElementById('conteudo').classList.add('carregando');
+  try {
+    DRE = await FIN.api(`/financeiro/api/dre?${qs()}`);
+    FIN.atualizado(DRE.atualizado);
+    document.getElementById('ctxRegime').innerHTML = regime === 'caixa'
+      ? '<b>Quanto sobrou no caixa?</b> O que entrou e saiu do banco no mês (recebido e pago).'
+      : '<b>A empresa dá lucro?</b> Receita pela nota (mesma régua do Comercial) e despesa pela emissão do título.';
+    const c = DRE.classificado || {};
+    document.getElementById('ctxClass').innerHTML = c.pct_classificado == null ? '' :
+      `Pagamentos com conta gerencial: <b class="${c.pct_classificado < .9 ? 'amar' : 'pos'}">${FIN.pct(c.pct_classificado)}</b>` +
+      ` <span class="dim">(${FIN.curto(c.sem_conta)} sem conta)</span>`;
+    const parcial = lista.some(([a, mm]) => a === HOJE.getFullYear() && mm === HOJE.getMonth() + 1);
+    document.getElementById('infoModo').textContent = `${lista.length} ${lista.length === 1 ? 'mês' : 'meses'} · ${regime === 'caixa' ? 'caixa' : 'competência'}` +
+      (parcial ? ` · ${MESES[HOJE.getMonth()].toLowerCase()} parcial (até ${HOJE.getDate()}/${HOJE.getMonth() + 1})` : '');
+    if (lista.length === 1 && modo === 'mensal') setModo('acumulado');
+    renderKpis(); renderTabela(); renderGraficos();
+    carregarDetalhe();
+  } catch (e) {
+    document.getElementById('conteudo').innerHTML = `<div class="status-box erro">${FIN.esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    document.getElementById('conteudo').classList.remove('carregando');
+  }
+}
+
+const L = k => DRE.estrutura.find(x => x.key === k) || {};
+function renderKpis() {
+  const rb = L('receita').valor, k = (cls, l, v, d) => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const varTxt = it => it.var == null ? 'sem base no ano anterior' : `${it.var >= 0 ? '▲' : '▼'} ${FIN.pct(Math.abs(it.var))} vs mesmo período do ano anterior`;
+  const m = key => L(key).pct;
+  const tom = v => v == null ? '' : v < 0 ? 'verm' : 'verde';
+  document.getElementById('kpis').innerHTML =
+    k('', regime === 'caixa' ? 'Recebido de clientes' : 'Receita bruta', FIN.curto(rb), varTxt(L('receita'))) +
+    k(tom(L('lb').valor), 'Lucro bruto', FIN.curto(L('lb').valor), `margem bruta ${FIN.pct(m('lb'))} da receita`) +
+    k(tom(L('mc').valor), 'Margem de contribuição', FIN.curto(L('mc').valor), `${FIN.pct(m('mc'))} da receita, depois de comissão e variáveis`) +
+    k(tom(L('ro').valor), 'Resultado operacional', FIN.curto(L('ro').valor), `${FIN.pct(m('ro'))} da receita · fixas ${FIN.curto(-L('fixas').valor)}`) +
+    k(tom(L('rliq').valor), 'Resultado líquido', FIN.curto(L('rliq').valor), `${FIN.pct(m('rliq'))} da receita, antes de sócios e investimento`) +
+    k(tom(L('rfinal').valor), 'Após sócios e investimentos', FIN.curto(L('rfinal').valor), `retiradas ${FIN.curto(-L('socios').valor)} · investimento ${FIN.curto(-L('investimentos').valor)}`);
+}
+
+const clsV = (v, tipo) => (tipo === 'Subtotal' && v != null) ? (v < 0 ? 'neg' : 'pos') : '';
+const clicavel = it => it.tipo === 'Grupo' || it.tipo === 'Info';
+function renderTabela() {
+  const est = DRE.estrutura;
+  let html;
+  if (modo === 'acumulado' || !DRE.meses || DRE.meses.length < 2) {
+    html = `<table class="dre"><thead><tr><th>DRE ${regime === 'caixa' ? '(caixa)' : '(competência)'}</th><th>Valor</th><th>% receita</th>
+      <th class="sep">Ano anterior</th><th>% receita</th><th class="sep">Variação</th></tr></thead><tbody>` +
+      est.map(it => {
+        const vv = it.var == null ? '—' : `<span class="${(it.valor - it.ant) >= 0 ? 'var-up' : 'var-dn'}">${it.var >= 0 ? '▲' : '▼'} ${FIN.pct(Math.abs(it.var))}</span>`;
+        return `<tr class="${it.tipo}${clicavel(it) ? ' clic' : ''}" ${clicavel(it) ? `onclick="abrirDetalhe('${it.key}')"` : ''}>
+          <td>${it.linha}${it.tipo === 'Info' ? ' <span class="tag cinza">fora do resultado</span>' : ''}</td>
+          <td class="${clsV(it.valor, it.tipo)}">${FIN.brl(it.valor)}</td><td class="pct">${FIN.pct(it.pct)}</td>
+          <td class="sep ${clsV(it.ant, it.tipo)}">${FIN.brl(it.ant)}</td><td class="pct">${FIN.pct(it.pct_ant)}</td><td class="sep">${vv}</td></tr>`;
+      }).join('') + '</tbody></table>';
+  } else {
+    const ms = DRE.meses, comPct = ms.length <= 6;      // muitos meses: o % fica só no total (senão a tabela não cabe)
+    html = `<table class="dre ${ms.length > 6 ? 'compact' : ''}"><thead><tr><th>DRE ${regime === 'caixa' ? '(caixa)' : '(competência)'}</th>` +
+      ms.map(m => `<th class="sep">${m}</th>${comPct ? '<th>%</th>' : ''}`).join('') + '<th class="col-total">Total</th><th class="col-total">%</th></tr></thead><tbody>' +
+      est.map(it => `<tr class="${it.tipo}${clicavel(it) ? ' clic' : ''}" ${clicavel(it) ? `onclick="abrirDetalhe('${it.key}')"` : ''}>
+        <td>${it.linha}${it.tipo === 'Info' ? ' <span class="tag cinza">fora do resultado</span>' : ''}</td>` +
+        it.meses.map(m => `<td class="sep ${clsV(m.valor, it.tipo)}" title="${FIN.pct(m.pct)} da receita">${FIN.brl(m.valor)}</td>${comPct ? `<td class="pct">${FIN.pct(m.pct)}</td>` : ''}`).join('') +
+        `<td class="col-total ${clsV(it.total, it.tipo)}">${FIN.brl(it.total)}</td><td class="col-total pct">${FIN.pct(it.total_pct)}</td></tr>`).join('') +
+      '</tbody></table>';
+  }
+  document.getElementById('conteudo').innerHTML = `<div class="dre-card">${html}</div>`;
+  ajustarLargura();
+}
+// Encolhe a tabela mensal (como o zoom do navegador) para o período caber sem rolagem — mesma solução da Tabela Auditoria
+function ajustarLargura() {
+  const t = document.querySelector('#conteudo table.dre');
+  if (!t) return;
+  t.style.zoom = ''; t.style.width = '';
+  const sobra = t.parentElement.clientWidth - 8;
+  if (t.scrollWidth <= sobra) return;
+  t.style.width = t.scrollWidth + 'px';
+  t.style.zoom = Math.max(0.8, Math.floor(sobra / t.scrollWidth * 100) / 100);
+}
+window.addEventListener('resize', ajustarLargura);
+
+// ── gráficos ──
+const CORES = { impostos: '#f59e0b', descontos: '#fbbf24', compras: '#3b82f6', importacao: '#6366f1', frete: '#0ea5e9',
+  beneficiamento: '#14b8a6', variaveis: '#8b5cf6', fixas: '#ec4899', fin_desp: '#f97316', socios: '#ef4444', investimentos: '#10b981' };
+const ROT_CURTO = { impostos: 'Impostos', descontos: 'Descontos/cartão', compras: 'Compras nacionais', importacao: 'Importação', frete: 'Frete',
+  beneficiamento: 'Beneficiamento', variaveis: 'Variáveis de venda', fixas: 'Despesas fixas', fin_desp: 'Financeiras', socios: 'Sócios', investimentos: 'Investimentos' };
+
+function renderGraficos() {
+  document.getElementById('graficos').style.display = '';
+  if (window.ChartDataLabels) Chart.register(ChartDataLabels);
+  Chart.defaults.set('plugins.datalabels', { display: false });
+  const rb = L('receita').valor || 0;
+  // cascata: receita → cada grupo → subtotais
+  const passos = ['receita', 'impostos', 'descontos', 'rl', 'compras', 'importacao', 'frete', 'beneficiamento', 'lb', 'variaveis', 'mc',
+                  'fixas', 'ro', 'fin_desp', 'fin_rec', 'rliq', 'socios', 'investimentos', 'rfinal'];
+  let acum = 0; const barras = [], cores = [], rots = [];
+  const vermelho = FIN.cor('--red') || '#f87171', verde = FIN.cor('--green') || '#34d399', azul = FIN.cor('--accent') || '#38bdf8';
+  passos.forEach(k => {
+    const it = L(k); const v = it.valor || 0;
+    if (k === 'receita' || it.tipo === 'Subtotal') { barras.push([0, v]); acum = v; cores.push(it.tipo === 'Subtotal' ? (v < 0 ? vermelho : azul) : azul); }
+    else { if (Math.abs(v) < 1) return; barras.push([acum, acum + v]); acum += v; cores.push(v < 0 ? vermelho : verde); }
+    rots.push(ROT_CURTO[k] || it.linha.replace(/^[=()+−\s]+/, ''));
+  });
+  FIN.grafico('gWf', { type: 'bar', data: { labels: rots, datasets: [{ data: barras, backgroundColor: cores, borderRadius: 3 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => FIN.brl(c.raw[1] - c.raw[0]) } },
+      datalabels: { display: c => { const r = c.dataset.data[c.dataIndex]; return !!r && Math.abs(r[1] - r[0]) > Math.abs(rb) * 0.04; },
+        anchor: 'end', align: 'end', clamp: true,
+        formatter: v => (v ? FIN.curto(v[1] - v[0]).replace('R$ ', '') : ''), color: FIN.cor('--text-dim'), font: { size: 10 } } },
+      scales: { x: { ticks: { autoSkip: false, maxRotation: 50, minRotation: 35, font: { size: 10 } } }, y: { ticks: { callback: v => FIN.curto(v) } } } } });
+  const ro = L('ro'), rliq = L('rliq');
+  document.getElementById('leWf').innerHTML = `De cada <b>R$ 100</b> vendidos, sobram <b>R$ ${((L('lb').pct || 0) * 100).toFixed(0)}</b> depois da mercadoria
+    e <b>R$ ${((ro.pct || 0) * 100).toFixed(0)}</b> depois de todas as despesas da operação.`;
+
+  // composição dos gastos
+  const gastos = Object.keys(ROT_CURTO).map(k => ({ k, v: -(L(k).valor || 0) })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  const totG = gastos.reduce((s, x) => s + x.v, 0);
+  FIN.grafico('gDonut', { type: 'doughnut', data: { labels: gastos.map(x => ROT_CURTO[x.k]),
+    datasets: [{ data: gastos.map(x => x.v), backgroundColor: gastos.map(x => CORES[x.k]), borderWidth: 0 }] },
+    options: { maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: 'right', labels: { boxWidth: 10, font: { size: 11 } } },
+      tooltip: { callbacks: { label: c => `${c.label}: ${FIN.brl(c.raw)} (${FIN.pct(c.raw / totG)})` } },
+      datalabels: { display: c => c.dataset.data[c.dataIndex] / totG > 0.05, color: '#fff', font: { weight: 700, size: 11 },
+        formatter: v => FIN.pct(v / totG, 0) } } } });
+  if (gastos.length) document.getElementById('leDonut').innerHTML =
+    `<b>${ROT_CURTO[gastos[0].k]}</b> é o maior gasto: ${FIN.pct(gastos[0].v / totG)} de tudo que saiu (${FIN.pct(gastos[0].v / (rb || 1))} da receita).`;
+
+  // mês a mês
+  const card = document.getElementById('cardMensal');
+  if (DRE.meses && DRE.meses.length > 1) {
+    card.style.display = '';
+    const receita = L('receita').meses.map(m => m.valor);
+    const result = L('ro').meses.map(m => m.valor);
+    const margem = L('ro').meses.map(m => m.pct == null ? null : m.pct * 100);
+    FIN.grafico('gMensal', { data: { labels: DRE.meses, datasets: [
+      { type: 'bar', label: regime === 'caixa' ? 'Recebido' : 'Receita', data: receita, backgroundColor: 'rgba(56,189,248,.55)', yAxisID: 'y', order: 2 },
+      { type: 'bar', label: 'Resultado operacional', data: result, backgroundColor: result.map(v => v < 0 ? 'rgba(248,113,113,.75)' : 'rgba(52,211,153,.75)'), yAxisID: 'y', order: 2 },
+      { type: 'line', label: 'Margem operacional %', data: margem, borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y2', tension: .3, order: 1, pointRadius: 3 }] },
+      options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+        plugins: { tooltip: { callbacks: { label: c => c.dataset.yAxisID === 'y2' ? `${c.dataset.label}: ${c.raw == null ? '—' : c.raw.toFixed(1) + '%'}` : `${c.dataset.label}: ${FIN.brl(c.raw)}` } } },
+        scales: { y: { ticks: { callback: v => FIN.curto(v) } }, y2: { position: 'right', grid: { display: false }, ticks: { callback: v => v + '%' } } } } });
+    const pos = result.filter(v => v >= 0).length;
+    document.getElementById('leMensal').innerHTML = `Resultado operacional positivo em <b>${pos} de ${result.length}</b> meses.
+      A importação entra no mês em que o contêiner é pago, então um mês isolado oscila: o acumulado é a leitura mais justa.`;
+  } else card.style.display = 'none';
+}
+
+// ── detalhamento + Pareto (mesma consulta) ──
+let DET = null;
+async function carregarDetalhe() {
+  const box = document.getElementById('detalhe');
+  box.innerHTML = '<div class="status-box">Carregando…</div>';
+  try {
+    DET = await FIN.api(`/financeiro/api/dre/detalhamento?${qs()}`);
+    const gr = DET.grupos.filter(g => g.contas.length);
+    box.innerHTML = gr.map((g, i) => `
+      <div class="det-row" id="dg-${g.key}" onclick="toggleGrupo('${g.key}')">
+        <div class="nome">${FIN.esc(g.linha)}</div><div class="valor ${g.key === 'fin_rec' ? 'pos' : ''}">${FIN.brl(g.total)}</div></div>
+      <div class="det-contas" id="dc-${g.key}">${g.contas.map((c, j) => `
+        <div class="conta-row" onclick="toggleLanc('${g.key}', ${c.cta}, 'l-${g.key}-${j}')">
+          <span class="cod">${FIN.esc(c.codigo || '—')}</span><span>${FIN.esc(c.nome)}</span>
+          <span class="n">${FIN.num(c.n)} lanç.</span><span class="v">${FIN.brl(c.total)}</span>
+          <span class="p">${FIN.pct(g.total ? c.total / g.total : null, 0)}</span></div>
+        <div class="lanc" id="l-${g.key}-${j}"></div>`).join('')}</div>`).join('') || '<div class="status-box">Nada no período</div>';
+    renderPareto();
+  } catch (e) { box.innerHTML = `<div class="status-box erro">${FIN.esc(e.message)}</div>`; }
+}
+function toggleGrupo(k) {
+  document.getElementById('dg-' + k)?.classList.toggle('aberto');
+  document.getElementById('dc-' + k)?.classList.toggle('aberto');
+}
+function abrirDetalhe(k) {
+  const r = document.getElementById('dg-' + k);
+  if (!r) return;
+  if (!r.classList.contains('aberto')) toggleGrupo(k);
+  r.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function toggleLanc(linha, cta, id) {
+  const el = document.getElementById(id);
+  if (el.classList.toggle('aberto') === false || el.dataset.ok) return;
+  el.innerHTML = '<div class="dim" style="padding:8px">Carregando…</div>';
+  try {
+    const j = await FIN.api(`/financeiro/api/dre/lancamentos?${qs()}&linha=${linha}&cta=${cta}`);
+    el.dataset.ok = '1';
+    el.innerHTML = `<table class="t"><thead><tr><th>Data</th><th>Origem</th><th>Fornecedor / pessoa</th><th>Histórico</th><th class="n">Valor</th></tr></thead><tbody>` +
+      j.itens.map(x => `<tr><td class="mono">${FIN.data(x.data)}</td><td>${x.origem}${x.mov === 'S' ? ' <span class="tag verde">entrada</span>' : ''}</td>
+        <td>${FIN.esc(x.pessoa)}</td><td class="dim">${FIN.esc(x.hist)}</td><td class="n">${FIN.brl2(x.valor)}</td></tr>`).join('') +
+      `</tbody></table>${j.itens.length >= 200 ? '<div class="nota">Mostrando os 200 maiores.</div>' : ''}`;
+  } catch (e) { el.innerHTML = `<div class="neg" style="padding:8px">${FIN.esc(e.message)}</div>`; }
+}
+function renderPareto() {
+  const contas = [];
+  DET.grupos.filter(g => g.key !== 'fin_rec' && g.key !== 'sem_conta').forEach(g => {
+    // cada contêiner é uma conta no ERP: no Pareto a importação entra como uma barra só
+    if (g.key === 'importacao') { if (g.total > 0) contas.push({ nome: 'IMPORTAÇÃO (contêineres)', total: g.total, g: g.key }); return; }
+    g.contas.forEach(c => { if (c.total > 0) contas.push({ ...c, g: g.key }); });
+  });
+  contas.sort((a, b) => b.total - a.total);
+  const tot = contas.reduce((s, c) => s + c.total, 0);
+  document.getElementById('detTotal').textContent = '';
+  const top = contas.slice(0, 20);
+  let ac = 0; const acum = top.map(c => (ac += c.total) / tot * 100);
+  const n80 = (() => { let s = 0; for (let i = 0; i < contas.length; i++) { s += contas[i].total; if (s / tot >= .8) return i + 1; } return contas.length; })();
+  document.getElementById('lePareto').innerHTML = `<b>${n80}</b> de ${contas.length} contas respondem por 80% das despesas — é nelas que está a economia.`;
+  FIN.grafico('gPareto', { data: { labels: top.map(c => c.nome.length > 26 ? c.nome.slice(0, 25) + '…' : c.nome), datasets: [
+    { type: 'bar', label: 'Valor', data: top.map(c => c.total), backgroundColor: top.map(c => CORES[c.g] || '#64748b'), yAxisID: 'y', order: 2 },
+    { type: 'line', label: '% acumulado', data: acum, borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y2', pointRadius: 2, order: 1 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => c.dataset.yAxisID === 'y2' ? `${c.raw.toFixed(1)}% acumulado` : `${FIN.brl(c.raw)} (${ROT_CURTO[top[c.dataIndex].g] || ''})` } } },
+      scales: { x: { ticks: { autoSkip: false, maxRotation: 60, minRotation: 40, font: { size: 10 } } }, y: { ticks: { callback: v => FIN.curto(v) } },
+        y2: { position: 'right', min: 0, max: 100, grid: { display: false }, ticks: { callback: v => v + '%' } } } } });
+}
+
+(async () => {
+  try {
+    const j = await FIN.api('/financeiro/api/dre/anos');
+    HOJE = new Date(j.hoje + 'T12:00:00');
+    ANOS = j.anos.filter(a => a >= 2016);
+  } catch (e) { ANOS = [HOJE.getFullYear() - 1, HOJE.getFullYear()]; }
+  chips();
+  atalho('ano');
+})();
+</script>
+</body>
+</html>

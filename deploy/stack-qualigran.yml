@@ -11,7 +11,7 @@ services:
       FLASK_ENV: production
       TZ: America/Sao_Paulo
       SECRET_KEY: ${SECRET_KEY}
-      MODULOS: comercial
+      MODULOS: comercial,financeiro
       DATA_SOURCE: postgres
       SEM_CUSTO: "1"            # o ERP não traz custo: esconde lucro e margem
       ROTULOS_ROCHA: "1"        # tipo de pedra, linha, acabamento, filial, m²

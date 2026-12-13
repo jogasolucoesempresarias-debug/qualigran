@@ -19,6 +19,7 @@
   const AREAS = {
     comercial: { rotulo: 'Comercial', href: '/', dica: 'Vendas, carteira e metas' },
     compras: { rotulo: 'Gestão de Estoque', href: '/estoque/', dica: 'Reposição, ruptura, validade e pedidos' },
+    financeiro: { rotulo: 'Financeiro', href: '/financeiro/', dica: 'Fluxo de caixa, receber e DRE' },
   };
   const ROTULO_ADMIN = 'Administração';
 
@@ -50,6 +51,14 @@
       { href: '/evolucao', rotulo: 'Evolução', ic: '📅' },
     ] },
   ];
+  // Menu do FINANCEIRO (módulo separado, como o Estoque): 3 telas.
+  const GRUPOS_FIN = [
+    { nome: 'Financeiro', itens: [
+      { href: '/financeiro/', rotulo: 'Posição', ic: '🏦', comercial: false },
+      { href: '/financeiro/receber', rotulo: 'Receber', ic: '📥', comercial: false },
+      { href: '/financeiro/dre', rotulo: 'DRE', ic: '📑', comercial: false },
+    ] },
+  ];
   const GRUPO_ADMIN = { nome: 'Administração', soAdmin: true, itens: [
     { href: '/admin', rotulo: 'Usuários e acessos', ic: '⚙️', comercial: false },
   ] };
@@ -65,10 +74,12 @@
   const CHAVE_RECOLHIDA = 'joga:nav:recolhida';
 
   const emCompras = () => location.pathname.startsWith('/estoque');
+  const emFinanceiro = () => location.pathname.startsWith('/financeiro');
   const emAdmin = () => location.pathname === '/admin' || location.pathname.startsWith('/admin/');
 
   function localAtual() {
     if (emCompras()) return 'compras';
+    if (emFinanceiro()) return 'financeiro';
     if (emAdmin()) return 'admin';
     return 'comercial';
   }
@@ -214,7 +225,7 @@
     const limpa = s => (s.length > 1 ? s.replace(/\/+$/, '') : s);
     const a = limpa(aqui);
     let melhor = null;
-    GRUPOS.concat([GRUPO_ADMIN]).forEach(g => g.itens.forEach(({ href }) => {
+    (emFinanceiro() ? GRUPOS_FIN : GRUPOS).concat([GRUPO_ADMIN]).forEach(g => g.itens.forEach(({ href }) => {
       const h = limpa(href);
       const casa = h === a || (h !== '/' && a.startsWith(h + '/')) || (SUBPAGINAS[h] || []).some(p => a.startsWith(p));
       if (casa && (!melhor || h.length > melhor.length)) melhor = h;
@@ -306,16 +317,19 @@
     document.documentElement.classList.toggle('nav-recolhida', rec);
     document.documentElement.classList.toggle('nav-estoque', estoque);
     const ativo = hrefAtivo(location.pathname);
-    const grupos = (estoque ? gruposEstoque() : GRUPOS).concat([GRUPO_ADMIN]);
+    const fin = emFinanceiro();
+    const grupos = (estoque ? gruposEstoque() : fin ? GRUPOS_FIN : GRUPOS).concat([GRUPO_ADMIN]);
+    const casa = estoque ? '/estoque/' : fin ? '/financeiro/' : '/';
+    const sub = estoque ? 'Estoque' : fin ? 'Financeiro' : 'Analytics';
 
     const nav = document.createElement('aside');
     nav.className = 'side-nav';
     nav.setAttribute('aria-label', 'Menu');
     nav.innerHTML = `
       <div class="topo">
-        <a class="marca" href="${estoque ? '/estoque/' : '/'}" title="Início">
+        <a class="marca" href="${casa}" title="Início">
           <img src="/static/joga-mark.svg" alt="JOGA">
-          <span class="texto"><b>JOGA</b><small>${estoque ? 'Estoque' : 'Analytics'}</small></span>
+          <span class="texto"><b>JOGA</b><small>${sub}</small></span>
         </a>
         <button type="button" class="recolher" title="${rec ? 'Mostrar menu' : 'Recolher menu'}">${rec ? '»' : '«'}</button>
       </div>
@@ -751,8 +765,8 @@
       .then(r => (r.ok ? r.json() : null))
       .then(me => {
         if (!me || !me.ok) return;
-        if (me.sem_custo) ocultarCusto();
-        if (me.rotulos_rocha || me.sem_custo) aplicarRotulosRocha(!!me.rotulos_rocha, !!me.sem_custo);
+        if (me.sem_custo && !emFinanceiro()) ocultarCusto();
+        if ((me.rotulos_rocha || me.sem_custo) && !emFinanceiro()) aplicarRotulosRocha(!!me.rotulos_rocha, !!me.sem_custo);
         aplicarPerfil(me);
         montarConta(me);
         montarToggleTema();
