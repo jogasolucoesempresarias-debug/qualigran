@@ -18,21 +18,22 @@ def test_escala_linear_com_trava():
 
 
 def test_nota_parcial_e_renormalizada_sem_meta():
-    """Sem meta cadastrada, rentabilidade/receita/mix saem da conta: a nota fica na escala 0–10
-    sobre o peso medido (35%) em vez de ter teto 3,5 — e declara o que falta."""
-    v = {'cobertura': 1.00, 'frequencia': 3.51}         # 100% da carteira + frequência no topo
+    """(Qualigran) Sem meta cadastrada, receita/mix saem da conta: a nota fica na escala 0–10 sobre o peso
+    medido (cobertura 25 + frequência 20 = 45%) e declara o que falta. Rentabilidade tem peso 0: não falta."""
+    v = {'cobertura': 0.619, 'frequencia': 2.25}        # topo das duas escalas calibradas na Qualigran
     n = pc.nota(v, pc.CAMPO, pc.PESOS_PADRAO)
     assert n['nota'] == pytest.approx(10) and n['parcial'] is True
-    assert n['peso_medido'] == pytest.approx(0.35)
-    assert set(n['faltando']) == {'rentabilidade', 'receita', 'mix'}
+    assert n['peso_medido'] == pytest.approx(0.45)
+    assert set(n['faltando']) == {'receita', 'mix'}
 
 
 def test_nota_completa_pondera_pelos_pesos():
-    v = {'rentabilidade': 1.10, 'receita': 0.70, 'mix': 0.95, 'cobertura': 1.05, 'frequencia': 1.50}
+    """(Qualigran) Pesos Receita 35 · Cobertura 25 · Mix 20 · Frequência 20; rentabilidade 0 (sem custo)."""
+    v = {'receita': 0.70, 'mix': 0.95, 'cobertura': 0.365, 'frequencia': 1.11}
     n = pc.nota(v, pc.CAMPO, pc.PESOS_PADRAO)
-    # cobertura 1,05 = 105% da carteira? não existe: o valor é fração (0–1); acima de 1 satura em 10
-    esperado = (10 * 35 + 0 * 10 + 9 * 20 + 10 * 25 + 0 * 10) / 100
-    assert n['nota'] == pytest.approx(esperado, abs=0.01) and n['parcial'] is False
+    # receita 70% → 0 · mix 95% → 9 · cobertura no meio da escala (11,1% → 61,9%) → 5 · frequência no piso → 0
+    esperado = (0 * 35 + 9 * 20 + 5 * 25 + 0 * 20) / 100
+    assert n['nota'] == pytest.approx(esperado, abs=0.02) and n['parcial'] is False
 
 
 @pytest.mark.parametrize('ating, nota', [
@@ -69,25 +70,25 @@ def test_sem_nenhum_indicador_nota_none():
 
 
 def test_escala_depende_do_universo():
-    """Frequência 3,0 é topo no campo e meio na loja (loja atende balcão)."""
-    assert pc.nota({'frequencia': 3.51}, pc.CAMPO, pc.PESOS_PADRAO)['notas']['frequencia'] == 10
-    assert pc.nota({'frequencia': 3.51}, pc.LOJAS, pc.PESOS_PADRAO)['notas']['frequencia'] < 5
+    """(Qualigran) Só há vendedor de campo com volume: lojas e telemarketing usam a escala do campo,
+    marcadas como provisórias."""
+    assert pc.nota({'frequencia': 2.25}, pc.CAMPO, pc.PESOS_PADRAO)['notas']['frequencia'] == 10
+    assert pc.nota({'frequencia': 2.25}, pc.LOJAS, pc.PESOS_PADRAO)['notas']['frequencia'] == 10
+    assert (pc.LOJAS, 'frequencia') in pc.ESCALAS_PROVISORIAS and (pc.CAMPO, 'frequencia') not in pc.ESCALAS_PROVISORIAS
 
 
-def test_cobertura_e_pontuada_nas_faixas_de_meta_com_meta_100():
-    """Régua única (João, 29/09/2026): a cobertura é o % da carteira ativa positivada em 60 d, com
-    META DE 100% nas MESMAS faixas das metas. Sai o índice relativo ao mix ABC (NOTA_VERSAO 3)."""
-    assert pc.NOTA_VERSAO == 3 and 'cobertura' in pc.ATINGIMENTO_COBERTURA
-    assert all('cobertura' not in e for e in pc.ESCALAS.values())
-    for pct_, nota_ in ((0.80, 0.0), (0.8499, 0.0), (0.85, 6.0), (0.95, 9.0), (1.0, 10.0)):
-        assert pc.nota({'cobertura': pct_}, pc.CAMPO, pc.PESOS_PADRAO)['notas']['cobertura'] == nota_
-    assert pc.nota({'cobertura': 0.80}, pc.LOJAS, pc.PESOS_PADRAO)['notas']['cobertura'] == 0.0   # igual em todo universo
+def test_cobertura_em_escala_calibrada_na_qualigran():
+    """(Qualigran, 12/12/2026) Nas faixas de meta da Multpel (abaixo de 85% → 0), 97% dos vendedores-mês da
+    Qualigran tiravam zero. A cobertura (mesma régua do Gerencial) passa a escala LINEAR calibrada nos 12 meses
+    dela: p10 11,1% → 0 e p90 61,9% → 10, com trava nas pontas."""
+    assert 'cobertura' not in pc.ATINGIMENTO_COBERTURA
+    for pct_, nota_ in ((0.05, 0.0), (0.111, 0.0), (0.365, 5.0), (0.619, 10.0), (0.90, 10.0)):
+        assert pc.nota({'cobertura': pct_}, pc.CAMPO, pc.PESOS_PADRAO)['notas']['cobertura'] == pytest.approx(nota_, abs=0.01)
 
 
 def test_cobertura_INFORMATIVA_aparece_mas_nao_entra_na_nota():
-    """Mês de limpeza: a cobertura é calculada e mostrada, mas sai da nota — e sai também do peso
-    total, senão a nota de TODO MUNDO ficaria "parcial" (e sem classificação) no período."""
-    v = {'rentabilidade': 1.0, 'receita': 1.0, 'mix': 1.0, 'cobertura': 0.50, 'frequencia': 3.51}
+    """Mês de limpeza: a cobertura é calculada e mostrada, mas sai da nota — e sai também do peso total."""
+    v = {'receita': 1.0, 'mix': 1.0, 'cobertura': 0.111, 'frequencia': 2.25}
     n = pc.nota(v, pc.CAMPO, pc.PESOS_PADRAO, fora_da_nota=('cobertura',))
     assert n['notas']['cobertura'] == 0.0 and n['informativos'] == ['cobertura']
     assert n['nota'] == 10.0 and n['parcial'] is False and n['peso_medido'] == pytest.approx(1.0)
@@ -110,18 +111,17 @@ def test_validar_pesos():
     assert pc.validar_pesos({'lucro': 100}) == 'indicador desconhecido'
 
 
-def test_nota_parcial_fica_SEM_CLASSIFICACAO():
-    """João, 28/09/2026: "quando faltar nota, deixar sem classificação — vale para todos". A Ellen
-    (só cobertura + frequência, 7,1) estava em 7º de 46 à frente de quem tem os 5 indicadores.
-    A parcial segue com nota, mas sem posição, e não empurra a posição de ninguém."""
+def test_nota_parcial_RANQUEIA_na_qualigran():
+    """(Qualigran, 12/12/2026) Sem meta de receita/mix cadastrada, ninguém teria posição: a nota parcial
+    (já com o mínimo de peso medido) entra no ranking, marcada como parcial na tela. Sem nota → sem posição."""
     linhas = [{'universo': pc.CAMPO, 'nota': 9.2, 'parcial': False},
-              {'universo': pc.CAMPO, 'nota': 7.2, 'parcial': True},     # 90% do peso — também sai
+              {'universo': pc.CAMPO, 'nota': 7.2, 'parcial': True},
               {'universo': pc.CAMPO, 'nota': 7.1, 'parcial': True},
               {'universo': pc.CAMPO, 'nota': 7.0, 'parcial': False},
               {'universo': pc.CAMPO, 'nota': None, 'parcial': True}]
     r = pc.ranquear(linhas)
     assert [(l['nota'], l['posicao']) for l in r] == [
-        (9.2, 1), (7.0, 2), (7.2, None), (7.1, None), (None, None)]
+        (9.2, 1), (7.2, 2), (7.1, 3), (7.0, 4), (None, None)]
 
 
 def test_ranquear_por_universo():

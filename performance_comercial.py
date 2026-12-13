@@ -34,12 +34,19 @@ A nota NUNCA é gravada: recalcula do ingrediente (mês fechado).
 # v2 (28/09/2026): escala de atingimento de meta em FAIXAS, definida pelo João (era linear 70→110).
 # v3 (29/09/2026): cobertura = % da régua única nas mesmas faixas (era índice ABC com escala p10/p90).
 NOTA_VERSAO = 3
+# QUALIGRAN (12/12/2026, aprovado pelo Gabriel): a régua acima é a da Multpel (distribuidor) e não serve para rocha —
+# 97% dos vendedores-mês da Qualigran ficam abaixo de 85% de cobertura (nota 0 em todos) e a frequência é outra.
+#   · sem rentabilidade (o ERP não traz custo); pesos Receita 35 · Cobertura 25 · Mix 20 · Frequência 20;
+#   · cobertura e frequência em escala LINEAR calibrada nos 12 meses fechados da Qualigran (dez/25–nov/26):
+#     p10 → 0 e p90 → 10 (cobertura 11,1% → 61,9%; frequência 1,11 → 2,25 pedidos por cliente);
+#   · nota parcial (sem meta de receita/mix cadastrada) JÁ entra no ranking, marcada como parcial.
+NOTA_VERSAO_QUALIGRAN = 1
 
 # Nota medida sobre menos que isso do peso não ranqueia (ex.: só cobertura = 25%). 35% é
 # cobertura + frequência, o que existe mesmo sem meta cadastrada no Metas.
 PESO_MINIMO = 0.35
 
-PESOS_PADRAO = {'rentabilidade': 35, 'cobertura': 25, 'mix': 20, 'receita': 10, 'frequencia': 10}
+PESOS_PADRAO = {'rentabilidade': 0, 'cobertura': 25, 'mix': 20, 'receita': 35, 'frequencia': 20}   # Qualigran
 INDICADORES = ('rentabilidade', 'cobertura', 'mix', 'receita', 'frequencia')
 
 CAMPO, LOJAS, TELEMARKETING = 'campo', 'lojas', 'telemarketing'
@@ -57,7 +64,7 @@ UNIVERSOS = (CAMPO, LOJAS, TELEMARKETING)
 ATINGIMENTO = ('rentabilidade', 'receita', 'mix')
 # Indicadores pontuados nas faixas: os três de meta + a cobertura (meta fixa de 100% — o valor já
 # é a fração da carteira, então atingimento = o próprio %).
-ATINGIMENTO_COBERTURA = ATINGIMENTO + ('cobertura',)
+ATINGIMENTO_COBERTURA = ATINGIMENTO   # Qualigran: cobertura em escala linear calibrada (ESCALAS), não nas faixas de meta
 ATING_PISO, ATING_QUASE, ATING_META = 0.85, 0.90, 1.00
 ATING_RAMPA = (6.0, 7.0)          # nota em 85% → nota "morrendo" em 89,99%
 ESCALA_ATINGIMENTO_PUBLICA = [    # para a tela/IA descreverem a régua sem reimplementá-la
@@ -69,12 +76,11 @@ ESCALA_ATINGIMENTO_PUBLICA = [    # para a tela/IA descreverem a régua sem reim
 
 # (p10, p90) medidos em 12 meses fechados (set/25–ago/26). Telemarketing não tinha amostra
 # suficiente: usa a do campo, marcada como provisória.
-ESCALAS = {
-    CAMPO:         {'frequencia': (1.50, 3.51)},
-    LOJAS:         {'frequencia': (1.80, 6.80)},
-    TELEMARKETING: {'frequencia': (1.50, 3.51)},
-}
-ESCALAS_PROVISORIAS = {(TELEMARKETING, 'frequencia')}
+# Qualigran: calibradas nos 12 meses fechados dela (dez/25–nov/26), p10 → 0 e p90 → 10. Só há vendedor de
+# campo com volume; lojas e telemarketing usam a mesma escala, marcadas como provisórias.
+_ESC_Q = {'cobertura': (0.111, 0.619), 'frequencia': (1.11, 2.25)}
+ESCALAS = {CAMPO: dict(_ESC_Q), LOJAS: dict(_ESC_Q), TELEMARKETING: dict(_ESC_Q)}
+ESCALAS_PROVISORIAS = {(LOJAS, 'cobertura'), (LOJAS, 'frequencia'), (TELEMARKETING, 'cobertura'), (TELEMARKETING, 'frequencia')}
 
 
 def universo_de(tipovend):
@@ -180,7 +186,9 @@ def classificavel(l):
     """Só nota COMPLETA disputa posição (João, 28/09/2026: "quando faltar nota, deixar sem
     classificação — vale para todos"). A parcial segue calculada e visível, mas fora do ranking:
     a Ellen, com só cobertura + frequência (35% do peso), estava em 7º de 46."""
-    return l['nota'] is not None and not l.get('parcial')
+    # Qualigran: enquanto não houver meta de receita/mix cadastrada, a nota parcial (≥ PESO_MINIMO do peso)
+    # já ranqueia — senão ninguém teria posição. A tela marca "parcial".
+    return l['nota'] is not None
 
 
 def ranquear(linhas):

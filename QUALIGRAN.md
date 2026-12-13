@@ -49,6 +49,8 @@ produto) vale para tudo o que não está listado aqui; os documentos da Multpel 
 | `vendedor.html` (cópia da Sollis) | Cockpit com período e a venda mês a mês contra o ano anterior |
 | `receita.html` | Roscas e barras com valor e % escritos |
 
+| `performance_comercial.py` + `performance.html` | **Performance recalibrada para a Qualigran** (aprovado pelo Gabriel, 12/12/2026). A régua era da Multpel: 97% dos vendedores-mês ficavam abaixo de 85% de cobertura (nota 0) e ninguém ranqueava. Agora: sem rentabilidade; pesos Receita 35 · Cobertura 25 · Mix 20 · Frequência 20; cobertura e frequência em escala linear calibrada nos 12 meses dela (p10 → 0, p90 → 10: cobertura 11,1% → 61,9%, frequência 1,11 → 2,25); receita e mix pela meta, quando cadastrada; **nota parcial já ranqueia**. Testes reescritos |
+
 Ficaram de fora, de propósito: app do vendedor, pedidos, faturamento, cadastros, preços e limite de comissão,
 Registro, Equipe e metas por produto (escopo da Sollis, não contratado aqui). O seletor de período e o PDF de Vendedores também vieram (tabela acima).
 

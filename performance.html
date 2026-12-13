@@ -71,7 +71,7 @@
       <thead><tr>
         <th>#</th><th>Vendedor</th><th>Time</th><th class="num">Nota</th>
         <th class="num" title="% de atingimento da meta de rentabilidade (lucro) do Metas">Rentabilidade</th>
-        <th class="num" title="Cobertura da carteira: % dos clientes ativos do vendedor (cadastrados nele, com compra em 12 meses) que compraram — de qualquer vendedor — nos 60 dias até o fim do mês. Meta 100%, mesmas faixas das metas. É a mesma régua do Gerencial.">Cobertura</th>
+        <th class="num" title="Cobertura da carteira: % dos clientes ativos do vendedor (cadastrados nele, com compra em 12 meses) que compraram — de qualquer vendedor — nos 60 dias até o fim do mês. Nota em escala calibrada nos 12 meses da Qualigran (os 10% piores = 0, os 10% melhores = 10). É a mesma régua do Gerencial.">Cobertura</th>
         <th class="num" title="% de atingimento da meta de mix do Metas">Mix</th>
         <th class="num" title="% de atingimento da meta de venda do Metas">Receita</th>
         <th class="num" title="Pedidos por cliente atendido no mês">Frequência</th>
@@ -119,12 +119,13 @@ function render() {
   const p = d.pesos;
   document.getElementById('regua').innerHTML =
     `Nota de 0 a 10 do mês fechado <b>${MES(d.mes)}</b>, recalculada do dado (nunca gravada). Pesos: ` +
-    IND.map(([k, n]) => `${n} <b>${p[k]}</b>`).join(' · ') +
+    IND.filter(([k]) => (p[k] || 0) > 0).map(([k, n]) => `${n} <b>${p[k]}</b>`).join(' · ') +
     (d.competencia_pesos ? ` (vigentes desde ${MES(d.competencia_pesos)})` : ' (padrão)') +
     `. Cada universo tem ranking e escala próprios: campo, lojas e telemarketing não se comparam. ` +
-    `Rentabilidade, receita e mix são % de atingimento da meta do Metas; <b>sem meta cadastrada o indicador fica de fora</b> e a nota sai parcial, renormalizada sobre o peso medido (mínimo 35%) — <b>nota parcial fica sem classificação</b> (não entra no ranking nem no "de N"). ` +
+    `Receita e mix são % de atingimento da meta do Metas; <b>sem meta cadastrada o indicador fica de fora</b> e a nota sai <b>parcial</b>, renormalizada sobre o peso medido (mínimo 35%), e já entra no ranking. ` +
     `Atingimento de meta: <b>abaixo de 85% → 0 · 85% a 89,9% → 6 a 7 · 90% a 99,9% → 9 · 100% ou mais → 10</b>. ` +
-    `<b>Cobertura</b> = % da carteira ativa (clientes do vendedor com compra em 12 meses) que comprou, de qualquer vendedor, nos 60 dias até o fim do mês — meta 100%, mesmas faixas; é a mesma régua do Gerencial. ` +
+    `<b>Cobertura</b> = % da carteira ativa (clientes do vendedor com compra em 12 meses) que comprou, de qualquer vendedor, nos 60 dias até o fim do mês (a régua do Gerencial). ` +
+    `<b>Cobertura e frequência</b> em escala calibrada nos 12 meses da Qualigran: os 10% piores valem 0 e os 10% melhores valem 10 (cobertura ${(d.escalas.campo.cobertura[0]*100).toFixed(0)}% → ${(d.escalas.campo.cobertura[1]*100).toFixed(0)}%; frequência ${String(d.escalas.campo.frequencia[0]).replace('.', ',')} → ${String(d.escalas.campo.frequencia[1]).replace('.', ',')} pedidos por cliente). ` +
     (d.cobertura_informativa ? `<b>Até ${MES(d.cobertura_na_nota_desde)} a cobertura é informativa</b> (mês de limpeza da carteira): aparece com a nota, mas não entra na nota final. ` : '') +
     `Fora do ranking: base ativa menor que 5 (caixa/balcão) e canais de e-commerce.`;
   const unis = ['campo','lojas','telemarketing'].filter(u => d.linhas.some(l => l.universo === u));
