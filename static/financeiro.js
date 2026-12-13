@@ -1,8 +1,9 @@
 'use strict';
 /* Financeiro (Qualigran): utilitários comuns das telas. */
 const FIN = (() => {
+  const z = v => (Math.abs(v) < 0.005 ? 0 : v);           // sem "-R$ 0" nem "-0,0%"
   const brl = v => (v == null || isNaN(v)) ? '—'
-    : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 });
+    : z(Math.round(Number(v))).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 0, maximumFractionDigits: 0 });
   const brl2 = v => (v == null || isNaN(v)) ? '—'
     : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const curto = v => {
@@ -13,7 +14,7 @@ const FIN = (() => {
     return s + 'R$ ' + a.toLocaleString('pt-BR', { maximumFractionDigits: 0 });
   };
   const pct = (v, casas = 1) => (v == null || isNaN(v)) ? '—'
-    : (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }) + '%';
+    : z(Number((v * 100).toFixed(casas))).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }) + '%';
   const num = v => (v == null || isNaN(v)) ? '—' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 0 });
   const data = iso => {
     if (!iso) return '—';

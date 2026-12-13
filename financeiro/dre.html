@@ -228,8 +228,11 @@ function renderKpis() {
 
 const clsV = (v, tipo) => (tipo === 'Subtotal' && v != null) ? (v < 0 ? 'neg' : 'pos') : '';
 const clicavel = it => it.tipo === 'Grupo' || it.tipo === 'Info';
+// Linha de despesa sem nenhum valor no período (nem no ano anterior) não aparece: só ocupa espaço.
+const zerada = it => it.tipo === 'Grupo' && Math.abs(it.valor || 0) < 0.5 && Math.abs(it.ant || 0) < 0.5 &&
+  (!it.meses || it.meses.every(m => Math.abs(m.valor || 0) < 0.5));
 function renderTabela() {
-  const est = DRE.estrutura;
+  const est = DRE.estrutura.filter(it => !zerada(it));
   let html;
   if (modo === 'acumulado' || !DRE.meses || DRE.meses.length < 2) {
     html = `<table class="dre"><thead><tr><th>DRE ${regime === 'caixa' ? '(caixa)' : '(competência)'}</th><th>Valor</th><th>% receita</th>
