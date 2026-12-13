@@ -12799,6 +12799,81 @@ def api_iacom_chat():
 
 
 
+
+# ── App do vendedor no celular (Qualigran, 12/2026) ──
+# Vem do app de vendas da Sollis SEM a parte de pedido: Hoje (quem ligar), Clientes, Recuperar e a ficha do cliente
+# (ligar/WhatsApp, o que oferecer, plano de ação). Lista e carteira são as rotas do Comercial, com o mesmo escopo.
+import celular as celular_mod
+APP_CELULAR_NOME = os.getenv('APP_CELULAR_NOME', 'Qualigran Vendas')
+
+
+@app.route('/celular')
+@app.route('/celular/')
+def celular_app():
+    resp = send_from_directory('celular', 'app.html')
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+@app.route('/celular/sw.js')
+def celular_sw():
+    resp = send_from_directory('celular', 'sw.js', mimetype='application/javascript')
+    resp.headers['Cache-Control'] = 'no-cache'
+    resp.headers['Service-Worker-Allowed'] = '/celular/'
+    return resp
+
+
+@app.route('/celular/manifest.webmanifest')
+def celular_manifest():
+    return jsonify({
+        'name': APP_CELULAR_NOME, 'short_name': APP_CELULAR_NOME, 'start_url': '/celular/',
+        'scope': '/celular/', 'display': 'standalone', 'background_color': '#0a0e17',
+        'theme_color': '#0a0e17', 'lang': 'pt-BR',
+        'icons': [{'src': '/celular/icone-192.png', 'sizes': '192x192', 'type': 'image/png'},
+                  {'src': '/celular/icone-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any maskable'}],
+    })
+
+
+@app.route('/celular/<arquivo>.png')
+def celular_icone(arquivo):
+    if arquivo not in ('icone-192', 'icone-512'):
+        return Response('Não encontrado', status=404)
+    return send_from_directory('celular', f'{arquivo}.png')
+
+
+@app.route('/api/celular/config')
+@login_required
+def api_celular_config():
+    return jsonify({'ok': True, 'nome': APP_CELULAR_NOME, 'usuario': {
+        'nome': session.get('nome'), 'role': session.get('role'), 'codusur': session.get('codusur')}})
+
+
+@app.route('/api/celular/resumo')
+@login_required
+def api_celular_resumo():
+    """Venda do mês e clientes atendidos (do vendedor, se for vendedor)."""
+    cu = session.get('codusur') if session.get('role') == 'vendedor' else None
+    hoje = provider_sql.hoje_analitico()
+    ini = hoje.replace(day=1)
+    with provider_sql.analytics_conn() as ac, ac.cursor() as cur:
+        cur.execute("SELECT coalesce(sum(vlvenda), 0), count(DISTINCT codcli) FROM faturamento_vendas "
+                    "WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s" + (" AND codusur = %s" if cu else ""),
+                    (ini, hoje, cu) if cu else (ini, hoje))
+        venda, clientes = cur.fetchone()
+    return jsonify({'ok': True, 'mes': ini.strftime('%m/%Y'), 'venda_mes': float(venda), 'clientes_mes': clientes})
+
+
+@app.route('/api/celular/cliente/<int:codcli>')
+@login_required
+def api_celular_cliente(codcli):
+    cart = {c.get('codcli'): c for c in _carteira_no_escopo()}
+    if codcli not in cart:
+        return jsonify({'ok': False, 'error': 'Cliente fora da sua carteira'}), 403
+    with provider_sql.analytics_conn() as ac:
+        f = celular_mod.ficha(ac, codcli, provider_sql.hoje_analitico())
+    return jsonify({'ok': True, 'cliente': dict(cart[codcli]), **f})
+
+
 if __name__ == '__main__':
     print("\n[JOGA Analytics] Backend iniciando...")
     missing = [k for k, v in CONFIG.items() if not v]

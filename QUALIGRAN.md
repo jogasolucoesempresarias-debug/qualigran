@@ -96,6 +96,14 @@ usuário (Admin), cartão no portal e menu lateral próprio. Só existe com `fin
 - O `joga-header.js` não aplica o modo sem custo nem os rótulos da rocha em `/financeiro` ("Custo" e "Fornecedor" lá
   são os termos certos).
 
+## App do vendedor no celular (`/celular`, 12/2026)
+Veio do app de vendas da Sollis **sem a parte de pedido** (a Qualigran tira pedido no ERP). Abas: **Hoje** (quem ligar pelo
+ritmo de compra + retornos agendados), **Clientes** (busca) e **Recuperar** (atrasados e quem parou, pelo que deixou de
+comprar). Ficha do cliente: ligar/WhatsApp (telefones do cadastro do ERP; cliente do exterior usa o número com o código do
+país), aviso de título vencido, plano de ação, materiais no ponto de repor, "saindo bem e ele ainda não compra" (mais
+vendidos em 90 dias no tipo de pedra dele) e o que parou. Instala na tela inicial (PWA). Contas em `celular.py`; rotas
+`/api/celular/*`; lista e carteira são as do Comercial, com o mesmo escopo (vendedor vê a carteira dele).
+
 ## Levar uma melhoria do produto para cá
 É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
 tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.

@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0e17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/celular/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/celular/icone-192.png">
+<link rel="icon" type="image/png" href="/celular/icone-192.png">
+<title>Qualigran Vendas</title>
+<!-- App do vendedor (veio do app de vendas da Sollis, SEM pedido: a Qualigran tira pedido no ERP). -->
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tema.css">
+<script src="/static/plano-cliente.js"></script>
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<style>
+:root{--cor:var(--accent);--fundo:var(--bg);--card:var(--surface);--campo:var(--surface2);--txt:var(--text);--mut:var(--text-dim);--linha:var(--border);--ok:var(--green);--alerta:var(--yellow);--erro:var(--red);--suave:rgba(var(--accent-rgb),.12);--sobre:var(--sobre-accent)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--fundo);color:var(--txt);font:400 15px/1.4 'DM Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+button,input{font:inherit;color:inherit}
+a{color:var(--cor)}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--linha);padding:calc(10px + env(safe-area-inset-top)) 16px 10px;display:flex;align-items:center;gap:10px;min-height:52px}
+header h1{font-size:17px;margin:0;font-weight:700;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+header .voltar{background:none;border:0;color:var(--cor);font-size:22px;padding:2px 8px 2px 0;cursor:pointer}
+header .user{font-size:12.5px;color:var(--mut)}
+header .marca{width:30px;height:30px;flex:none}
+main{padding:12px 12px calc(84px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--linha);display:grid;grid-template-columns:repeat(3,1fr);padding-bottom:env(safe-area-inset-bottom)}
+nav.tabs a{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 9px;color:var(--mut);text-decoration:none;font-size:11.5px;font-weight:550}
+nav.tabs a svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+nav.tabs a.ativo{color:var(--cor)}
+nav.tabs a.ativo::after{content:"";position:absolute;top:0;left:30%;right:30%;height:2px;border-radius:2px;background:var(--cor)}
+.card{background:var(--card);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.secao{font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--cor);margin:16px 4px 8px}
+.kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.kpi{position:relative;overflow:hidden;background:var(--card);border:1px solid var(--linha);border-radius:14px;padding:10px 12px}
+.kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--cor)}
+.kpi:nth-child(2)::before{background:var(--orange)}
+.kpi b{display:block;font-size:20px;font-weight:700}
+.kpi span{font-size:12px;color:var(--mut)}
+.linha{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--linha);cursor:pointer}
+.linha:last-child{border-bottom:0}
+.linha:active{background:rgba(var(--accent-rgb),.06)}
+.linha .t{flex:1;min-width:0}
+.linha .t b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.linha .t small{color:var(--mut);font-size:12.5px}
+.linha .pl{margin-top:5px}
+.linha .pc-selo,.card .pc-selo{white-space:normal;text-align:left;font-size:12.5px;padding:5px 10px;line-height:1.3}
+.pc-modal{font-size:15px}.pc-st button{padding:11px 6px;font-size:13px}.pc-modal textarea{font-size:14px}
+.chip{font-size:11.5px;font-weight:650;border-radius:20px;padding:3px 8px;white-space:nowrap}
+.chip.urg{background:rgba(var(--red-rgb),.16);color:var(--erro)}.chip.ate{background:rgba(var(--yellow-rgb),.16);color:var(--alerta)}.chip.ok{background:rgba(var(--green-rgb),.16);color:var(--ok)}.chip.neu{background:var(--suave);color:var(--cor)}
+.vazio{color:var(--mut);text-align:center;padding:18px 8px;font-size:14px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;padding:12px 14px;font-weight:650;cursor:pointer;background:var(--suave);color:var(--cor);text-decoration:none}
+.btn.pri{background:linear-gradient(135deg,var(--accent),var(--accent2));color:var(--sobre)}.btn.full{width:100%}
+.btn.zap{background:rgba(var(--green-rgb),.16);color:var(--ok)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 2px}
+input.campo{width:100%;border:1px solid var(--linha);border-radius:12px;padding:11px 12px;background:var(--campo);color:var(--txt)}
+label.rot{display:block;font-size:12.5px;color:var(--mut);margin:10px 2px 4px}
+.busca{position:sticky;top:60px;z-index:4;padding:4px 0 8px;background:var(--fundo)}
+.aviso{background:rgba(var(--yellow-rgb),.13);border:1px solid rgba(var(--yellow-rgb),.35);border-radius:12px;padding:10px 12px;font-size:13.5px;margin-bottom:10px}
+.aviso.erro{background:rgba(var(--red-rgb),.13);border-color:rgba(var(--red-rgb),.4)}
+.login{max-width:380px;margin:12vh auto 0;padding:0 18px}
+.login .logo{width:72px;height:72px;border-radius:20px;margin:0 auto 14px;display:block;box-shadow:0 8px 28px rgba(var(--accent-rgb),.18)}
+.login h2{text-align:center;margin:0 0 18px;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.offline{position:fixed;top:0;left:0;right:0;z-index:30;background:#111827;color:#fff;text-align:center;font-size:12.5px;padding:calc(4px + env(safe-area-inset-top)) 8px 4px}
+.filtro{display:flex;gap:6px;margin:0 0 10px;overflow-x:auto}
+.filtro button{border:1px solid var(--linha);background:var(--campo);border-radius:20px;padding:6px 11px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.filtro button.on{background:var(--cor);border-color:var(--cor);color:var(--sobre)}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="offline" class="offline hidden">Sem sinal: mostrando a última versão guardada no aparelho</div>
+<header id="topo" class="hidden"><button class="voltar hidden" id="voltar" aria-label="Voltar">‹</button><img class="marca" id="marca" src="/static/joga-mark.svg" alt="JOGA"><h1 id="titulo">Qualigran Vendas</h1><span class="user" id="usuario"></span></header>
+<main id="tela"></main>
+<nav class="tabs hidden" id="tabs">
+  <a href="#/hoje" data-tab="hoje"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>Hoje</a>
+  <a href="#/clientes" data-tab="clientes"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c.6-3.5 3-5.3 6-5.3s5.4 1.8 6 5.3"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.4c2.5.3 4.3 2 5 5.6"/></svg>Clientes</a>
+  <a href="#/recuperar" data-tab="recuperar"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>Recuperar</a>
+</nav>
+
+<script>
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const brl = v => (v == null || isNaN(v)) ? '—' : Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL', maximumFractionDigits: 0});
+const num = (v, d = 1) => Number(v || 0).toLocaleString('pt-BR', {maximumFractionDigits: d});
+const dataBR = s => s ? new Date(s.length <= 10 ? s + 'T12:00:00' : s).toLocaleDateString('pt-BR') : '';
+const semAcento = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const guarda = {
+  get(k, d) { try { const v = localStorage.getItem('celular:' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('celular:' + k, JSON.stringify(v)); } catch (e) {} },
+};
+const S = {cfg: null, carteira: null};
+
+async function api(url) {
+  const r = await fetch(url, {credentials: 'same-origin'});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (r.status === 401) { telaLogin(); throw new Error('login'); }
+  if (j && j.redirect === '/trocar-senha') { location.href = '/trocar-senha'; throw new Error('senha'); }
+  if (!r.ok || (j && j.ok === false)) throw new Error((j && j.error) || ('Erro ' + r.status));
+  return j;
+}
+// leitura com cópia no aparelho: sem sinal, mostra a última versão que veio
+async function apiCache(url) {
+  try { const j = await api(url); guarda.set('cache:' + url, j); return j; }
+  catch (e) { if (e.message === 'login' || e.message === 'senha') throw e; const c = guarda.get('cache:' + url); if (c) return c; throw e; }
+}
+
+function topo(titulo, voltar) {
+  $('#titulo').textContent = titulo; $('#voltar').classList.toggle('hidden', !voltar); $('#marca').classList.toggle('hidden', !!voltar);
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('ativo', location.hash.startsWith('#/' + a.dataset.tab)));
+}
+$('#voltar').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/hoje');
+const tela = html => { $('#tela').innerHTML = html; window.scrollTo(0, 0); };
+function mostrarApp(on) { ['#topo', '#tabs'].forEach(s => $(s).classList.toggle('hidden', !on)); }
+
+// ───────── login ─────────
+function telaLogin(msg) {
+  mostrarApp(false);
+  tela(`<div class="login"><img class="logo" src="/celular/icone-192.png" alt=""><h2>${esc((S.cfg && S.cfg.nome) || 'Qualigran Vendas')}</h2>
+    ${msg ? `<div class="aviso erro">${esc(msg)}</div>` : ''}
+    <form id="flogin"><label class="rot">E-mail</label><input class="campo" name="email" type="email" autocomplete="username" required>
+    <label class="rot">Senha</label><input class="campo" name="senha" type="password" autocomplete="current-password" required>
+    <button class="btn pri full" style="margin-top:16px">Entrar</button></form></div>`);
+  $('#flogin').onsubmit = async ev => {
+    ev.preventDefault(); const f = new FormData(ev.target);
+    try {
+      const r = await fetch('/api/login', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email: f.get('email'), senha: f.get('senha')})});
+      const j = await r.json();
+      if (!j.ok) return telaLogin(j.error || 'E-mail ou senha inválidos');
+      if (j.redirect === '/trocar-senha') { location.href = '/trocar-senha'; return; }
+      iniciar();
+    } catch (e) { telaLogin('Sem conexão. Tente de novo.'); }
+  };
+}
+
+// ───────── régua (a mesma da Carteira: dias sem comprar ÷ ritmo) ─────────
+function situacao(c) {
+  const d = c.dias_atraso, ciclo = c.ciclo_pessoal;
+  if (d == null || !ciclo) return '<span class="chip neu">sem ritmo</span>';
+  const razao = (d + ciclo) / ciclo;
+  if (razao >= 3) return '<span class="chip urg">parou</span>';
+  if (razao >= 2) return `<span class="chip urg">atrasado ${d}d</span>`;
+  if (d > 0) return `<span class="chip ate">atenção · ${d}d</span>`;
+  if (d === 0) return '<span class="chip ate">vence hoje</span>';
+  return `<span class="chip ok">em ${-d}d</span>`;
+}
+const seloPlano = c => window.PlanoCliente && c.codcli != null ? `<div class="pl">${PlanoCliente.selo(c.codcli, c.plano, c.cliente)}</div>` : '';
+function linhaCliente(c, extra) {
+  const ritmo = c.ciclo_pessoal ? `compra a cada ~${c.ciclo_pessoal}d · ` : '';
+  return `<div class="linha" data-cli="${c.codcli}"><div class="t"><b>${esc(c.cliente)}</b><small>${extra || ritmo + 'última ' + dataBR(c.ultima_compra)}</small>${seloPlano(c)}</div>${situacao(c)}</div>`;
+}
+document.addEventListener('click', ev => {
+  const l = ev.target.closest('[data-cli]');
+  if (l && !ev.target.closest('button') && !ev.target.closest('.pc-selo')) location.hash = '#/cliente/' + l.dataset.cli;
+});
+document.addEventListener('plano:salvo', ev => {   // registrou a tratativa: a carteira guardada fica velha
+  const d = ev.detail || {};
+  if (S.carteira) { const c = S.carteira.find(x => x.codcli === d.codcli); if (c) c.plano = d.resumo; }
+});
+async function carteira() {
+  if (S.carteira) return S.carteira;
+  const j = await apiCache('/api/carteira/clientes?limit=5000&sort=cliente&dir=asc');
+  return (S.carteira = j.rows || []);
+}
+
+// ───────── Hoje ─────────
+async function telaHoje() {
+  topo(S.cfg.nome);
+  tela(`<div class="kpis"><div class="kpi"><b id="k1">…</b><span id="k1r">vendido no mês</span></div><div class="kpi"><b id="k2">…</b><span>clientes atendidos no mês</span></div></div>
+    <div class="secao">Para ligar hoje</div><div class="card" id="atender"><div class="vazio">Carregando…</div></div>
+    <div class="secao">Retornos agendados</div><div class="card" id="retornos"><div class="vazio">…</div></div>`);
+  const k1 = $('#k1'), k1r = $('#k1r'), k2 = $('#k2'), atender = $('#atender'), retornos = $('#retornos');
+  apiCache('/api/celular/resumo').then(r => { k1.textContent = brl(r.venda_mes); k1r.textContent = 'vendido em ' + r.mes; k2.textContent = r.clientes_mes; }).catch(() => {});
+  try {
+    const pp = await apiCache('/api/carteira/proximo-pedido?limit=40');
+    const rows = pp.rows || [];
+    atender.innerHTML = rows.length ? rows.map(c => linhaCliente(c)).join('') : '<div class="vazio">Ninguém no ponto de compra hoje.</div>';
+  } catch (e) { atender.innerHTML = `<div class="vazio">${esc(e.message)}</div>`; }
+  try {
+    const cart = await carteira();
+    const ret = cart.filter(c => c.plano && c.plano.retorno && ['hoje', 'atrasado'].includes(c.plano.retorno_situacao));
+    retornos.innerHTML = ret.length ? ret.map(c => linhaCliente(c, `retorno ${dataBR(c.plano.retorno)}`)).join('') : '<div class="vazio">Nenhum retorno para hoje.</div>';
+  } catch (e) { retornos.innerHTML = '<div class="vazio">—</div>'; }
+}
+
+// ───────── Clientes ─────────
+async function telaClientes() {
+  topo('Clientes');
+  tela(`<div class="busca"><input class="campo" id="q" placeholder="Buscar por nome ou cidade" autocomplete="off" type="search"></div>
+    <div class="card" id="lista"><div class="vazio">Carregando…</div></div>`);
+  let cart = [];
+  try { cart = await carteira(); } catch (e) { $('#lista').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
+  const pinta = () => {
+    const q = semAcento($('#q').value.trim());
+    const l = cart.filter(c => !q || semAcento(c.cliente).includes(q) || semAcento(c.cidade).includes(q))
+      .sort((a, b) => String(a.cliente).localeCompare(String(b.cliente), 'pt-BR'));
+    $('#lista').innerHTML = l.length ? l.slice(0, 200).map(c => linhaCliente(c, `${esc(c.cidade || '')}${c.cidade ? ' · ' : ''}última ${dataBR(c.ultima_compra)}`)).join('')
+      + (l.length > 200 ? `<div class="vazio">+ ${l.length - 200}: refine a busca</div>` : '') : '<div class="vazio">Nenhum cliente encontrado.</div>';
+  };
+  $('#q').oninput = pinta; pinta();
+}
+
+// ───────── Recuperar: quem parou, pelo que deixou de comprar ─────────
+async function telaRecuperar() {
+  topo('Recuperar');
+  tela(`<div class="filtro" id="fr"><button data-f="todos" class="on">Todos</button><button data-f="atrasado">Atrasados</button><button data-f="parou">Pararam</button></div>
+    <div class="card" id="lista"><div class="vazio">Carregando…</div></div>`);
+  let cart = [];
+  try { cart = await carteira(); } catch (e) { $('#lista').innerHTML = `<div class="vazio">${esc(e.message)}</div>`; return; }
+  const razao = c => (c.dias_atraso == null || !c.ciclo_pessoal) ? 0 : (c.dias_atraso + c.ciclo_pessoal) / c.ciclo_pessoal;
+  let f = 'todos';
+  const pinta = () => {
+    const l = cart.filter(c => razao(c) >= 2 && (f === 'todos' || (f === 'parou' ? razao(c) >= 3 : razao(c) < 3)))
+      .sort((a, b) => (b.receita_perdida_proj || 0) - (a.receita_perdida_proj || 0));
+    $('#lista').innerHTML = l.length ? l.slice(0, 150).map(c => linhaCliente(c,
+      `${c.receita_perdida_proj ? 'deixando de comprar ~' + brl(c.receita_perdida_proj) + ' · ' : ''}última ${dataBR(c.ultima_compra)}`)).join('')
+      : '<div class="vazio">Ninguém atrasado. 👏</div>';
+  };
+  $('#fr').onclick = ev => { const b = ev.target.closest('button'); if (!b) return; f = b.dataset.f; document.querySelectorAll('#fr button').forEach(x => x.classList.toggle('on', x === b)); pinta(); };
+  pinta();
+}
+
+// ───────── Ficha do cliente ─────────
+function chipProduto(p) {
+  return {no_ponto: '<span class="chip ate">no ponto</span>', atrasado: '<span class="chip urg">atrasado</span>',
+    parou: `<span class="chip urg">parou há ${p.dias}d</span>`, no_prazo: '<span class="chip ok">no prazo</span>'}[p.situacao] || '';
+}
+async function telaCliente(codcli) {
+  topo('Cliente', true);
+  tela('<div class="vazio">Carregando…</div>');
+  let j; try { j = await apiCache('/api/celular/cliente/' + codcli); } catch (e) { return tela(`<div class="aviso erro">${esc(e.message)}</div>`); }
+  const c = j.cliente, k = j.contato || {}, prods = j.produtos || [];
+  topo(c.cliente, true);
+  const ponto = prods.filter(p => p.sugerir), parou = prods.filter(p => p.parou), compra = prods.filter(p => !p.sugerir && !p.parou);
+  const lp = p => `<div class="linha" style="cursor:default"><div class="t"><b>${esc(p.descricao)}</b><small>última ${dataBR(p.ultima_compra)} · ${num(p.ultima_qtd)} ${esc((p.unidade || '').toLowerCase() === 'm2' ? 'm²' : p.unidade)}${p.ultimo_preco ? ' a ' + brl(p.ultimo_preco) + '/m²' : ''} · ${p.ritmo_dias ? 'repõe a cada ~' + p.ritmo_dias + 'd' : 'esporádico'}</small></div>${chipProduto(p)}</div>`;
+  const ofe = (j.oferecer || []).map(o => `<div class="linha" style="cursor:default"><div class="t"><b>${esc(o.descricao)}</b><small>${o.clientes} clientes compraram nos últimos 90 dias${o.preco_medio ? ' · ~' + brl(o.preco_medio) + '/m²' : ''}</small></div><span class="chip neu">novo p/ ele</span></div>`).join('');
+  const zapMsg = encodeURIComponent(`Olá! Aqui é ${(S.cfg.usuario && S.cfg.usuario.nome) || ''}, da Qualigran.`);
+  tela(`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><b>${esc(c.cliente)}</b>
+      <div style="color:var(--mut);font-size:13px">${k.cidade ? esc(k.cidade) + ' · ' : ''}${c.ciclo_pessoal ? 'compra a cada ~' + c.ciclo_pessoal + ' dias · ' : ''}última compra ${dataBR(c.ultima_compra)}</div>
+      <div style="color:var(--mut);font-size:13px">comprou ${brl(c.venda_12m)} em 12 meses</div></div>${situacao(c)}</div>
+      <div class="btns">${k.ligar ? `<a class="btn" href="tel:+${k.ligar}">📞 Ligar</a>` : '<span class="btn" style="opacity:.55">Sem telefone</span>'}${k.whatsapp
+        ? `<a class="btn zap" href="https://wa.me/${k.whatsapp}?text=${zapMsg}" target="_blank" rel="noopener">💬 WhatsApp</a>`
+        : '<span class="btn" style="opacity:.55" title="O cadastro do ERP não tem celular">Sem celular</span>'}</div>
+      ${k.email ? `<div style="font-size:13px;margin-top:6px"><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></div>` : ''}</div>
+    ${j.vencido ? `<div class="aviso erro">💰 Tem <b>${brl(j.vencido.valor)}</b> vencido em ${j.vencido.titulos} título${j.vencido.titulos > 1 ? 's' : ''} (o mais antigo há ${j.vencido.dias} dias). Combine com o financeiro antes de vender a prazo.</div>` : ''}
+    <div class="secao">Plano de ação</div><div class="card"><div style="color:var(--mut);font-size:13px;margin-bottom:8px">O que foi feito com o cliente desde a última compra. Zera quando ele compra.</div><div id="planoSelo"><span class="vazio" style="padding:4px">…</span></div></div>
+    ${ponto.length ? `<div class="secao">No ponto de repor — oferecer agora</div><div class="card">${ponto.map(lp).join('')}</div>` : ''}
+    ${ofe ? `<div class="secao">Saindo bem e ele ainda não compra</div><div class="card">${ofe}</div>` : ''}
+    <div class="secao">O que costuma comprar</div><div class="card">${compra.length ? compra.slice(0, 15).map(lp).join('') : '<div class="vazio">' + (ponto.length ? 'Nada além do que está no ponto.' : 'Sem histórico.') + '</div>'}</div>
+    ${parou.length ? `<div class="secao">Parou de comprar — recuperar</div><div class="card">${parou.slice(0, 15).map(lp).join('')}</div>` : ''}`);
+  const ps = $('#planoSelo');
+  if (window.PlanoCliente && ps) {
+    const pinta = r => { ps.innerHTML = PlanoCliente.selo(Number(codcli), r, c.cliente); };
+    PlanoCliente.resumos([Number(codcli)]).then(rs => pinta(rs[codcli] || rs[String(codcli)] || {})).catch(() => pinta({}));
+  }
+}
+
+// ───────── rotas ─────────
+async function rota() {
+  const [, nome, arg] = (location.hash || '#/hoje').split('/');
+  try {
+    if (nome === 'clientes') await telaClientes();
+    else if (nome === 'recuperar') await telaRecuperar();
+    else if (nome === 'cliente') await telaCliente(arg);
+    else await telaHoje();
+  } catch (e) { if (e.message !== 'login' && e.message !== 'senha') tela(`<div class="aviso erro">${esc(e.message)}</div>`); }
+}
+addEventListener('hashchange', rota);
+addEventListener('online', () => $('#offline').classList.add('hidden'));
+addEventListener('offline', () => $('#offline').classList.remove('hidden'));
+
+async function iniciar() {
+  try { S.cfg = await apiCache('/api/celular/config'); } catch (e) { if (e.message !== 'login') telaLogin('Sem conexão.'); return; }
+  document.title = S.cfg.nome;
+  $('#usuario').textContent = (S.cfg.usuario && S.cfg.usuario.nome) || '';
+  mostrarApp(true);
+  if (!navigator.onLine) $('#offline').classList.remove('hidden');
+  rota();
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/celular/sw.js', {scope: '/celular/'}).catch(() => {});
+iniciar();
+</script>
+</body>
+</html>
