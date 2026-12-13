@@ -201,11 +201,46 @@ def _yoy_mes_info(atual, anterior):
 
 
 # ───────────────────────── tela: Dashboard KPIs ─────────────────────────
-def dashboard_kpis(rbac):
-    """Mesma estrutura de /api/dashboard/kpis, lida do Postgres analítico."""
+# (da Sollis) comparação com o MESMO período do ano anterior — o seletor de período (static/periodo.js)
+def menos_um_ano(d):
+    """Mesmo dia no ano anterior (29/02 → 28/02)."""
+    try:
+        return d.replace(year=d.year - 1)
+    except ValueError:
+        return d.replace(year=d.year - 1, day=28)
+
+
+def _info_periodo(atual, anterior):
+    """Rótulo/tooltip da comparação com o mesmo período do ano anterior (períodos que não são o mês corrente)."""
+    (ia, fa), (ip, fp) = atual, anterior
+
+    def _du(ini, fim):
+        return sum(1 for n in range((fim - ini).days + 1) if (ini + timedelta(n)).weekday() < 5)
+
+    f = lambda d: f"{d.day:02d}/{d.month:02d}/{d.year % 100:02d}"  # noqa: E731
+    return {"rotulo": f"vs mesmo período de {ip.year}" if ip.year == fp.year else "vs mesmo período do ano anterior",
+            "periodo": f"{f(ia)} a {f(fa)} vs {f(ip)} a {f(fp)}",
+            "dias_uteis": _du(ia, fa), "dias_uteis_anterior": _du(ip, fp)}
+
+
+def yoy_periodo(cur, periodo, rbac):
+    """(4 percentuais, info) do período contra o MESMO período do ano anterior — a régua dos cards do
+    Dashboard e do gráfico YoY (que antes ficava preso em 12m e não mexia com o filtro). Mês corrente:
+    1º→corte vs o mesmo intervalo do ano anterior (rótulo "vs dez/25")."""
+    d0, d1 = periodo_sql(periodo)
+    hoje = hoje_analitico()
+    if periodo == "mes_atual" and (d0.year, d0.month) == (hoje.year, hoje.month):
+        at, an = _janelas_yoy_mes(d0, d1)
+        return _yoy4(cur, at, an, rbac), _yoy_mes_info(at, an)
+    at, an = (d0, d1), (menos_um_ano(d0), menos_um_ano(d1))
+    return _yoy4(cur, at, an, rbac), _info_periodo(at, an)
+
+
+def dashboard_kpis(rbac, periodo="mes_atual"):
+    """Mesma estrutura de /api/dashboard/kpis, lida do Postgres analítico. `periodo` = token de periodo_sql."""
     with analytics_conn() as c:
         cur = c.cursor()
-        d0, d1 = periodo_sql("mes_atual")
+        d0, d1 = periodo_sql(periodo)
         wv = escopo_where(rbac, "faturamento_vendas")
         r = resultado(cur, d0, d1, rbac)
 
@@ -213,9 +248,12 @@ def dashboard_kpis(rbac):
                         f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{wv}", (d0, d1))
         ticket = r["liquida"] / n_ped if n_ped else 0
 
-        total_mix = _scalar(cur, "SELECT coalesce(sum(pd),0) FROM (SELECT count(DISTINCT codprod) pd "
+        # Mix médio = produtos distintos por cliente positivado no período. Era a SOMA, dia a dia, dos
+        # produtos distintos vendidos — um número que crescia com o tamanho do período e não era média
+        # de nada ("mix médio 46" num mês de 48 clientes).
+        total_mix = _scalar(cur, "SELECT coalesce(round(avg(pd)::numeric, 1), 0) FROM (SELECT count(DISTINCT codprod) pd "
                             f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s AND codoper='S'{wv} "
-                            "GROUP BY dtsaida) t", (d0, d1))
+                            "GROUP BY codcli) t", (d0, d1))
         cli = _scalar(cur, "SELECT count(DISTINCT codcli) FILTER (WHERE codoper='S') "
                       f"FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{wv}", (d0, d1))
         # Clientes NOVOS = compraram no mês (no escopo) e nunca antes (empresa inteira). Antes
@@ -230,17 +268,10 @@ def dashboard_kpis(rbac):
                        f"{escopo_where(rbac, 'fv')}", (d0, d1))
         vmp = r["liquida"] / peso if peso else 0
 
-        # YoY 12m (gráfico) e YoY mensal MTD (badges dos cards) — 4 percentuais cada, no shape
-        # que o front lê (_yoy_parse). yoy_mes compara o mês corrente até o corte vs o mesmo
-        # intervalo do ano anterior; se o corte não está no mês corrente, yoy_mes = None.
+        # YoY 12m (contrato antigo) e YoY do PERÍODO (badges dos cards e o gráfico YoY) — 4
+        # percentuais cada, no shape que o front lê (_yoy_parse).
         yoy = _yoy4(cur, periodo_sql("12m"), periodo_sql("12m_anterior"), rbac)
-        hoje = hoje_analitico()
-        if (d0.year, d0.month) == (hoje.year, hoje.month):
-            at, an = _janelas_yoy_mes(d0, d1)
-            yoy_mes = _yoy4(cur, at, an, rbac)
-            yoy_mes_info = _yoy_mes_info(at, an)
-        else:
-            yoy_mes, yoy_mes_info = None, None
+        yoy_mes, yoy_mes_info = yoy_periodo(cur, periodo, rbac)
 
     return {
         "ok": True,
@@ -251,6 +282,7 @@ def dashboard_kpis(rbac):
         "yoy": yoy,
         "yoy_mes": yoy_mes,
         "yoy_mes_info": yoy_mes_info,
+        "periodo": {"de": d0.isoformat(), "ate": d1.isoformat()},
     }
 
 
@@ -564,11 +596,11 @@ def vendedores_map(tecnicos=()):
 
 
 # ───────────────────────── Ranking de vendedores ─────────────────────────
-def ranking_vendedores_dados(rbac):
+def ranking_vendedores_dados(rbac, periodo="12m"):
     """(atual, anterior_idx, metricas_idx) por CODUSUR, como o caminho DAX. A positivação NÃO sai
-    daqui: é calculada no server pelo `positivacao.py`, sobre a carteira de cadastro."""
-    hoje = hoje_analitico()
-    d12, d24 = hoje - timedelta(days=365), hoje - timedelta(days=730)
+    daqui: é calculada no server pelo `positivacao.py`, sobre a carteira de cadastro.
+    `periodo`: o período da venda; a comparação (YoY) é o mesmo período do ano anterior."""
+    d12, hoje = periodo_sql(periodo)
     w = escopo_where(rbac, "faturamento_vendas")
     with analytics_conn() as c:
         cur = c.cursor()
@@ -583,7 +615,7 @@ def ranking_vendedores_dados(rbac):
                  for cu, vl, lu, cl, tk in cur.fetchall() if cu is not None]
         metricas_idx = {r["CODUSUR"]: r for r in atual}
         cur.execute(f"SELECT codusur, {VB} FROM faturamento_vendas "
-                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codusur", (d24, d12))
+                    f"WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY codusur", (menos_um_ano(d12), menos_um_ano(hoje)))
         anterior_idx = {cu: {"VendaLiqAnt": float(v)} for cu, v in cur.fetchall() if cu is not None}
     return atual, anterior_idx, metricas_idx
 
@@ -650,10 +682,9 @@ def cohort_compras(periodo_meses=12):
 
 
 # ───────────────────────── Categorias (por departamento) ─────────────────────────
-def categorias_dados(rbac, codclis=None):
-    """[(codepto, venda_liq, lucro, clientes, produtos)] últimos 12m. codclis = escopo de cadastro."""
-    hoje = hoje_analitico()
-    d12 = hoje - timedelta(days=365)
+def categorias_dados(rbac, codclis=None, periodo="12m"):
+    """[(codepto, venda_liq, lucro, clientes, produtos)] no período (padrão 12m). codclis = escopo de cadastro."""
+    d12, hoje = periodo_sql(periodo)
     w = escopo_where(rbac, "faturamento_vendas")
     if codclis is not None:
         ids = ",".join(str(int(x)) for x in codclis) or "-1"
@@ -669,6 +700,38 @@ def categorias_dados(rbac, codclis=None):
         return [{"CODEPTO": cd, "VendaLiquida": float(v), "LucroTotal": float(lu),
                  "ClientesUnicos": cl or 0, "ProdutosUnicos": pr or 0}
                 for cd, v, lu, cl, pr in cur.fetchall()]
+
+
+def serie_positivacao(rbac, d0, d1, codusur=None, codsupervisores=None, codusurs=None):
+    """Mês a mês no período: venda (líquida das devoluções do mês), clientes positivados e notas, com o
+    MESMO mês do ano anterior ao lado (linha de comparação dos gráficos). `codusur` = um vendedor (cockpit);
+    `codusurs` = os vendedores da tela Vendedores; `codsupervisores` = times (filtro do admin)."""
+    w = escopo_where(rbac, "faturamento_vendas")
+    if codusur is not None:
+        w += f" AND faturamento_vendas.codusur = {int(codusur)}"
+    if codusurs is not None:
+        w += _in_frag(codusurs, "faturamento_vendas.codusur")
+    if codsupervisores:
+        w += f" AND faturamento_vendas.codsupervisor IN ({','.join(str(int(s)) for s in codsupervisores)})"
+    a0 = menos_um_ano(date(d0.year, d0.month, 1))
+    with analytics_conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT to_char(date_trunc('month', dtsaida), 'YYYYMM')::int am, {VB},
+                count(DISTINCT codcli) FILTER (WHERE codoper='S'),
+                count(DISTINCT numtransvenda) FILTER (WHERE codoper='S')
+            FROM faturamento_vendas WHERE dtsaida BETWEEN %s AND %s{w} GROUP BY 1""", (a0, d1))
+        por_mes = {am: (float(v), int(cl or 0), int(nt or 0)) for am, v, cl, nt in cur.fetchall()}
+    rows = []
+    y, m = d0.year, d0.month
+    while (y, m) <= (d1.year, d1.month):
+        am = y * 100 + m
+        v, cl, nt = por_mes.get(am, (0.0, 0, 0))
+        va, cla, _ = por_mes.get(am - 100, (None, None, None))
+        rows.append({"AnoMes": am, "Venda": round(v, 2), "Clientes": cl, "Notas": nt,
+                     "VendaAnoAnterior": round(va, 2) if va is not None else None,
+                     "ClientesAnoAnterior": cla, "Parcial": (y, m) == (d1.year, d1.month) and d1.day < calendar.monthrange(y, m)[1]})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return rows
 
 
 # ───────────────────────── Dashboard: sub-endpoints ─────────────────────────
@@ -730,10 +793,13 @@ def pareto_clientes(rbac, top=50):
     return out[:top]
 
 
-def yoy_dashboard(rbac):
-    """{receita_liquida, lucro_bruto, positivacao_cliente, positivacao_mix} — 12m vs 12m anterior."""
+def yoy_dashboard(rbac, periodo=None):
+    """{receita_liquida, lucro_bruto, positivacao_cliente, positivacao_mix}. Sem período: 12m vs 12m
+    anterior (contrato antigo). Com período: (percentuais, info) contra o mesmo período do ano anterior."""
     with analytics_conn() as c:
         cur = c.cursor()
+        if periodo:
+            return yoy_periodo(cur, periodo, rbac)
         return _yoy4(cur, periodo_sql("12m"), periodo_sql("12m_anterior"), rbac)
 
 
@@ -746,11 +812,11 @@ def _in_frag(valores, col):
 
 
 # ───────────────────────── Dashboard: top-clientes (por lucro/venda) ─────────────────────────
-def top_clientes(rbac, metrica="lucro", limit=10):
+def top_clientes(rbac, metrica="lucro", limit=10, periodo="12m"):
     """Top N clientes por lucro/venda líquida 12m. Espelha api_dashboard_top_clientes:
     [{CODCLI, CLIENTE, UF, CODUSUR, Venda12m, Lucro12m}]. Venda líq = venda − devolução; lucro =
     (venda−dev) − (custo−custo_dev), somando devolução avulsa."""
-    d0, d1 = periodo_sql("12m")
+    d0, d1 = periodo_sql(periodo)
     wv = escopo_where(rbac, "faturamento_vendas")
     wd = escopo_where(rbac, "faturamento_devolucao")
     wa = escopo_where(rbac, "faturamento_devolucao_avulsa")
@@ -781,6 +847,8 @@ def top_clientes(rbac, metrica="lucro", limit=10):
     chave = "Lucro12m" if metrica == "lucro" else "Venda12m"
     out.sort(key=lambda x: x[chave], reverse=True)
     return out[:limit]
+
+
 
 
 # ───────────────────────── Metas (dataset META → pcpedc/pcpedi) ─────────────────────────

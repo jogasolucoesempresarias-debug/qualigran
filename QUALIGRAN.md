@@ -43,10 +43,14 @@ produto) vale para tudo o que não está listado aqui; os documentos da Multpel 
 | `static/tema.css` | Gráfico em grid encolhe com a tela (girar o tablet não estoura a fileira) |
 | `server.py` cockpit do vendedor | "Filial" vem do `pcsuperv` (antes buscava no mapa de vendedores e trazia um cadastro de código igual) |
 
+| `static/periodo.js` + `server.py` (`_periodo_req`) + `provider_sql.py` | **Seletor de período** (mês atual, mês anterior, 3/6 meses, ano, 12 meses, ano anterior, personalizado) no **Dashboard**, em **Vendedores** e no **cockpit**; tudo contra o MESMO período do ano anterior (`yoy_periodo`). Rotas com `?periodo=`: kpis, yoy, top-clientes, categorias, vendedores, `/api/vendedor/<cod>/serie` e a nova `/api/serie/positivacao` |
+| `index.html` (cópia da Sollis + mês em andamento calculado no navegador) | Dashboard por venda: Top 10 com venda/% da venda/clientes, série com o ano anterior tracejado, crescimento seguindo o período. **Mix médio = produtos por cliente** (antes somava dia a dia e dava 177) |
+| `vendedores.html` (cópia da Sollis) + `/api/vendedores/pdf` | Lista de vendedores no lugar da busca por texto; clientes positivados mês a mês; um vendedor → a venda dele mês a mês; **PDF da tela** (sem lucro) |
+| `vendedor.html` (cópia da Sollis) | Cockpit com período e a venda mês a mês contra o ano anterior |
+| `receita.html` | Roscas e barras com valor e % escritos |
+
 Ficaram de fora, de propósito: app do vendedor, pedidos, faturamento, cadastros, preços e limite de comissão,
-Registro, Equipe e metas por produto (escopo da Sollis, não contratado aqui). Candidatos para depois:
-**seletor de período** (`static/periodo.js`: mês, 3/6/12 meses, ano, intervalo, com o ano anterior, que é o que o
-"Receita Mensal" do Tableau faz) e o **PDF de Vendedores**.
+Registro, Equipe e metas por produto (escopo da Sollis, não contratado aqui). O seletor de período e o PDF de Vendedores também vieram (tabela acima).
 
 ### Tela Receita (`/receita`, 12/12/2026): a paridade com o Tableau
 Uma tela no lugar de **Receita Mensal + Raio-X Cliente + Raio-X Material** (no Tableau são a mesma tela com

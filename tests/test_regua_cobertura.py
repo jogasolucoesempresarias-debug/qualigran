@@ -209,8 +209,9 @@ def test_telas_descrevem_a_regua_unica():
     assert "k === 'cobertura'" in perf and 'informativa' in perf
     assert 'positivados ÷ esperados' not in perf                   # sai a descrição do índice ABC
     # os títulos da COBERTURA (o "Fora da base" segue "atendidos por ele" — é outra coisa, correta)
-    for arq, marca in (('vendedores.html', 'id="th_pos"'), ('vendedores.html', 'id="h_hist_pos"'),
-                       ('vendedor.html', 'id="l_pos"')):
+    # (Qualigran, da Sollis) o gráfico "Distribuição: cobertura" de Vendedores virou "Clientes positivados mês a mês";
+    # a cobertura segue na coluna da tabela (th_pos), com a mesma descrição.
+    for arq, marca in (('vendedores.html', 'id="th_pos"'), ('vendedor.html', 'id="l_pos"')):
         html = Path(arq).read_text(encoding='utf-8')
         linha = next(l for l in html.splitlines() if marca in l)
         assert 'qualquer vendedor' in linha and '60 dias' in linha and 'ELE atendeu' not in linha, (arq, marca)

@@ -2118,17 +2118,37 @@ def _yoy_mes_meta(janelas):
     }
 
 
+# (da Sollis) período das telas — o mesmo seletor em todas (static/periodo.js)
+_PERIODOS = ('mes_atual', 'mes_anterior', '3m', '6m', 'ytd', '12m', 'ano_anterior', '24m')
+
+
+def _periodo_req(padrao):
+    """?periodo= validado (o mesmo seletor em todas as telas: static/periodo.js). Inválido → padrão."""
+    p = (request.args.get('periodo') or padrao).strip()
+    if p in _PERIODOS:
+        return p
+    m = re.fullmatch(r'range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})', p)
+    if m and m.group(1) <= m.group(2):
+        try:
+            datetime.strptime(m.group(1), '%Y-%m-%d'); datetime.strptime(m.group(2), '%Y-%m-%d')
+            return p
+        except ValueError:
+            pass
+    return padrao
+
+
 @app.route('/api/dashboard/kpis')
 @login_required
 def api_dashboard_kpis():
     sup = _supervisores_filtro()
-    key = cache_key_for_user('dashboard:kpis', {'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('mes_atual')
+    key = cache_key_for_user('dashboard:kpis:v2', {'supervisor': _sup_cache_key(sup), 'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        resp = provider_sql.dashboard_kpis(_rbac_sql())
+        resp = provider_sql.dashboard_kpis(_rbac_sql(), periodo)
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -2291,15 +2311,22 @@ SUMMARIZECOLUMNS(
 @app.route('/api/dashboard/yoy')
 @login_required
 def api_dashboard_yoy():
-    """YoY. Sem filtro: medidas nativas globais. Com supervisor(es): recalcula 12m vs 12m_anterior (RCA)."""
+    """YoY. Sem filtro: medidas nativas globais. Com supervisor(es): recalcula 12m vs 12m_anterior (RCA).
+    ?periodo= (modo BD): o período escolhido no Dashboard contra o mesmo período do ano anterior — o
+    gráfico acompanha o filtro, como os cards (antes ficava sempre em 12m e "não mexia")."""
     sup = _supervisores_filtro()
-    key = cache_key_for_user('dashboard:yoy', {'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req(None) if request.args.get('periodo') else None
+    key = cache_key_for_user('dashboard:yoy', {'supervisor': _sup_cache_key(sup), 'periodo': periodo or '12m'})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':
-        resp = {'ok': True, 'yoy': provider_sql.yoy_dashboard(_rbac_sql())}
+        if periodo:
+            yoy, info = provider_sql.yoy_dashboard(_rbac_sql(), periodo)
+            resp = {'ok': True, 'yoy': yoy, 'info': info}
+        else:
+            resp = {'ok': True, 'yoy': provider_sql.yoy_dashboard(_rbac_sql())}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
 
@@ -2515,13 +2542,15 @@ def api_dashboard_top_clientes():
         metrica = 'lucro'
 
     sup = _supervisores_filtro()
-    key = cache_key_for_user('dashboard:top-clientes', {'metrica': metrica, 'limit': limit, 'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('12m')
+    key = cache_key_for_user('dashboard:top-clientes', {'metrica': metrica, 'limit': limit, 'supervisor': _sup_cache_key(sup),
+                                                        'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        rows = provider_sql.top_clientes(_rbac_sql(), metrica, limit)
+        rows = provider_sql.top_clientes(_rbac_sql(), metrica, limit, periodo)
         resp = {'ok': True, 'rows': rows, 'metrica': metrica}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)
@@ -6587,7 +6616,7 @@ def _montar_ranking_vendedores(atual, anterior_idx, metricas_idx, key):
     return out
 
 
-def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None):
+def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None, periodo='12m'):
     """Roda 3 queries DAX em paralelo (vendas 12m atual + vendas 12m anterior + metricas),
     monta lista de vendedores com KPIs+YoY+rank. Cache 1h (chave inclui RBAC do user).
     Filtra técnicos e BLOQUEIO='S'. Não aplica filtros do request — quem faz é o endpoint.
@@ -6606,14 +6635,14 @@ def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None):
         f"role={role or 'anon'}",
         f"usur={codusur if codusur is not None else '-'}",
         f"supv={','.join(str(s) for s in rbac_sups) if rbac_sups else '-'}",
-    ])
+    ] + ([f"periodo={periodo}"] if periodo != '12m' else []))
     cached = _cache_get(key)
     if cached:
         return cached
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
         dados = provider_sql.ranking_vendedores_dados(
-            {'role': role, 'codusur': codusur, 'supervisores': rbac_sups})
+            {'role': role, 'codusur': codusur, 'supervisores': rbac_sups}, periodo)
         return _montar_ranking_vendedores(*dados, key)
 
     if role == 'admin':
@@ -6660,21 +6689,36 @@ SUMMARIZECOLUMNS(
     return _montar_ranking_vendedores(atual, anterior_idx, metricas_idx, key)
 
 
+# (da Sollis) Vendedores com período, vendedor exato (?codusur=) e PDF da tela
 @app.route('/api/vendedores')
 @login_required
 def api_vendedores():
     if session.get('role') == 'vendedor':
         return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
 
+    filtrados, periodo = _vendedores_filtrados()
+    return jsonify({'ok': True, 'total': len(filtrados), 'vendedores': filtrados, 'periodo': periodo})
+
+
+def _vendedores_filtrados():
+    """(ranking filtrado, período) pelos filtros da tela Vendedores — a tela e o PDF usam a mesma lista.
+    ?codusur= = um vendedor exato (a lista de vendedores da tela; a busca por texto "1" pegava 1, 14, 15…)."""
     tipovend = request.args.get('tipovend', 'R')
     incluir_internos = request.args.get('incluir_internos', 'false').lower() == 'true'
     supervisor = request.args.get('supervisor')
     uf = request.args.get('uf')
     busca = (request.args.get('busca') or '').strip().lower()
+    periodo = _periodo_req('12m')
+    try:
+        so_um = int(request.args.get('codusur')) if request.args.get('codusur') else None
+    except ValueError:
+        so_um = None
 
-    vendedores = _carregar_ranking_vendedores()
+    vendedores = _carregar_ranking_vendedores(periodo=periodo)
 
     filtrados = vendedores
+    if so_um is not None:
+        filtrados = [v for v in filtrados if v.get('codusur') == so_um]
     if not incluir_internos and tipovend:
         filtrados = [v for v in filtrados if v.get('tipo') == tipovend]
     elif incluir_internos and tipovend:
@@ -6698,8 +6742,111 @@ def api_vendedores():
         filtrados = [v for v in filtrados
                      if busca in (v.get('nome') or '').lower()
                      or busca in str(v.get('codusur') or '')]
+    return filtrados, periodo
 
-    return jsonify({'ok': True, 'total': len(filtrados), 'vendedores': filtrados})
+
+@app.route('/api/vendedores/pdf')
+@login_required
+def api_vendedores_pdf():
+    """PDF da tela Vendedores com os mesmos filtros. Um vendedor só: inclui a venda e os clientes mês a mês."""
+    import unicodedata
+    from datetime import date
+    if session.get('role') == 'vendedor':
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    filtrados, periodo = _vendedores_filtrados()
+    serie = None
+    if len(filtrados) == 1 and CONFIG['data_source'] == 'postgres':
+        d0, d1 = provider_sql.periodo_sql(_periodo_serie(periodo))
+        serie = provider_sql.serie_positivacao(_rbac_sql(), d0, d1, codusur=filtrados[0]['codusur'])
+    d0, d1 = provider_sql.periodo_sql(periodo)
+    pdf = _gerar_pdf_vendedores(filtrados, f"{d0.strftime('%d/%m/%Y')} a {d1.strftime('%d/%m/%Y')}", serie)
+    nome = (filtrados[0].get('nome') if len(filtrados) == 1 else 'equipe') or 'equipe'
+    arq = re.sub(r'[^A-Za-z0-9]+', '-', unicodedata.normalize('NFKD', nome).encode('ascii', 'ignore').decode()).strip('-')
+    return Response(pdf, mimetype='application/pdf', headers={
+        'Content-Disposition': f'attachment; filename="vendedores-{arq or "equipe"}-{date.today().isoformat()}.pdf"'})
+
+
+def _periodo_serie(periodo):
+    """Gráfico mês a mês: período de um mês só não faz série — vira os últimos 12 meses (igual à tela)."""
+    from datetime import date
+    if periodo in ('mes_atual', 'mes_anterior'):
+        return '12m'
+    m = re.fullmatch(r'range:(\d{4}-\d{2}-\d{2}):(\d{4}-\d{2}-\d{2})', periodo or '')
+    if m and (date.fromisoformat(m.group(2)) - date.fromisoformat(m.group(1))).days < 80:
+        return '12m'
+    return periodo
+
+
+def _linhas_pdf_vendedores(filtrados):
+    """(cabeçalho, linhas) da tabela do PDF de Vendedores — sem lucro/margem (a base não tem custo)."""
+    brl = lambda v: f"R$ {v or 0:,.0f}".replace(',', '.')                       # noqa: E731
+    pct = lambda v: '—' if v is None else f"{v * 100:.1f}%".replace('.', ',')   # noqa: E731
+    dec = lambda v: '—' if v is None else f"{v:.1f}".replace('.', ',')          # noqa: E731
+    header = ['#', 'Vendedor', 'UF', 'Venda', 'Ticket', 'Cobertura base', 'Fora da base', 'Mix', 'Clientes', 'YoY']
+    linhas = [[v.get('rank') or '', (v.get('nome') or '')[:30], v.get('estado') or '—', brl(v.get('venda_liq')),
+               f"R$ {v.get('ticket_medio') or 0:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'),
+               pct(v.get('taxa_positivacao')), v.get('fora_base') or 0, dec(v.get('mix_medio')),
+               v.get('clientes_unicos') or 0, pct(v.get('yoy_receita'))]
+              for v in sorted(filtrados, key=lambda v: -(v.get('venda_liq') or 0))]
+    return header, linhas
+
+
+def _gerar_pdf_vendedores(filtrados, periodo_txt, serie=None):
+    from datetime import date
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_LEFT
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    buf = BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=1.2*cm, rightMargin=1.2*cm,
+                            topMargin=1.2*cm, bottomMargin=1.5*cm, title=f"Vendedores JOGA {date.today().isoformat()}")
+    st = getSampleStyleSheet()
+    titulo = ParagraphStyle('t', parent=st['Heading1'], fontSize=14, alignment=TA_LEFT, textColor=colors.HexColor('#0a0e17'))
+    sub = ParagraphStyle('s', parent=st['Normal'], fontSize=8, textColor=colors.HexColor('#475569'))
+    h2 = ParagraphStyle('h2', parent=st['Heading2'], fontSize=11, textColor=colors.HexColor('#0a0e17'))
+    um = len(filtrados) == 1
+    story = [Paragraph('<b>JOGA Analytics</b> — ' + (f"Vendedor {filtrados[0].get('nome')}" if um else 'Vendedores'), titulo),
+             Paragraph(f"Período {periodo_txt} · gerado em {date.today().strftime('%d/%m/%Y')} · "
+                       f"{len(filtrados)} vendedor(es)", sub), Spacer(1, 0.3*cm)]
+    estilo = [('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1e293b')), ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+              ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'), ('FONTSIZE', (0, 0), (-1, -1), 8),
+              ('GRID', (0, 0), (-1, -1), 0.3, colors.HexColor('#cbd5e1')),
+              ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+              ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('ALIGN', (3, 0), (-1, -1), 'RIGHT')]
+    header, linhas = _linhas_pdf_vendedores(filtrados)
+    t = Table([header] + linhas, repeatRows=1, hAlign='LEFT')
+    t.setStyle(TableStyle(estilo))
+    story.append(t)
+    if serie:
+        brl = lambda v: '—' if v is None else f"R$ {v:,.0f}".replace(',', '.')   # noqa: E731
+        mes = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+        story += [Spacer(1, 0.5*cm), Paragraph('Venda e clientes mês a mês', h2)]
+        dados = [['Mês', 'Venda', 'Mesmo mês do ano anterior', 'Variação', 'Clientes positivados', 'Clientes ano anterior', 'Notas']]
+        for r in serie:
+            v, va = r.get('Venda') or 0, r.get('VendaAnoAnterior')
+            var = '—' if not va else f"{(v - va) / va * 100:+.1f}%".replace('.', ',')
+            dados.append([f"{mes[r['AnoMes'] % 100 - 1]}/{str(r['AnoMes'] // 100)[2:]}" + ('*' if r.get('Parcial') else ''),
+                          brl(v), brl(va), var, r.get('Clientes') or 0,
+                          '—' if r.get('ClientesAnoAnterior') is None else r['ClientesAnoAnterior'], r.get('Notas') or 0])
+        t2 = Table(dados, repeatRows=1, hAlign='LEFT')
+        t2.setStyle(TableStyle(estilo[:-1] + [('ALIGN', (1, 0), (-1, -1), 'RIGHT')]))
+        story.append(t2)
+        if any(r.get('Parcial') for r in serie):
+            story.append(Paragraph('* mês em andamento', sub))
+
+    def _rodape(canvas, d):
+        canvas.saveState()
+        canvas.setFont('Helvetica', 7)
+        canvas.setFillColor(colors.HexColor('#94a3b8'))
+        canvas.drawRightString(d.pagesize[0] - 1.2*cm, 0.8*cm, f"Página {d.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_rodape, onLaterPages=_rodape)
+    return buf.getvalue()
 
 
 def _carregar_perfil_vendedor(codusur):
@@ -7096,6 +7243,46 @@ SUMMARIZECOLUMNS(
     return mapa
 
 
+@app.route('/api/serie/positivacao')
+@login_required
+def api_serie_positivacao():
+    """Mês a mês: venda, clientes positivados e notas, com o mesmo mês do ano anterior (linha de comparação).
+    ?periodo= · ?codusur= (cockpit de um vendedor) · ?supervisor= (times, só admin/viewer)."""
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só com a base em banco'}), 400
+    periodo = _periodo_req('12m')
+    cu = request.args.get('codusur')
+    try:
+        cu = int(cu) if cu not in (None, '') else None
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Vendedor inválido'}), 400
+    if cu is not None and not pode_acessar_vendedor(cu):
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    # ?codusurs= : os vendedores que a tela Vendedores está mostrando (o gráfico seguia só o período —
+    # filtrado num vendedor, mostrava a empresa inteira, 06/12/2026)
+    try:
+        cus = sorted({int(x) for x in (request.args.get('codusurs') or '').split(',') if x.strip()}) or None
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'Vendedor inválido'}), 400
+    if cus is not None and not all(pode_acessar_vendedor(x) for x in cus):
+        return jsonify({'ok': False, 'error': 'Sem permissão'}), 403
+    sup = _supervisores_filtro() if session.get('role') in ('admin', 'viewer') else None
+    key = cache_key_for_user('serie:positivacao:v2', {'periodo': periodo, 'cu': cu if cu is not None else '-',
+                                                       'cus': ','.join(map(str, cus)) if cus else '-',
+                                                       'supervisor': _sup_cache_key(sup)})
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    d0, d1 = provider_sql.periodo_sql(periodo)
+    rbac = _rbac_sql()
+    if (cu is not None or cus) and session.get('role') in ('admin', 'viewer', 'supervisor'):
+        rbac = {'role': 'admin'}   # vendedor(es) escolhido(s) na tela (o acesso já foi conferido acima)
+    rows = provider_sql.serie_positivacao(rbac, d0, d1, codusur=cu, codsupervisores=sup, codusurs=cus)
+    resp = {'ok': True, 'periodo': periodo, 'de': d0.isoformat(), 'ate': d1.isoformat(), 'rows': rows}
+    _cache_set(key, resp, 'dax_agregado')
+    return jsonify(resp)
+
+
 @app.route('/api/categorias')
 @login_required
 def api_categorias():
@@ -7103,7 +7290,8 @@ def api_categorias():
     PIVOT: usa CODEPTO em vez de CODCATEGORIA (92% NULL).
     """
     sup = _supervisores_filtro()
-    key = cache_key_for_user('categorias:ranking:v1', {'supervisor': _sup_cache_key(sup)})
+    periodo = _periodo_req('12m')
+    key = cache_key_for_user('categorias:ranking:v1', {'supervisor': _sup_cache_key(sup), 'periodo': periodo})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
@@ -7112,7 +7300,7 @@ def api_categorias():
         cod = None
         if session.get('role') not in ('admin', 'viewer'):
             cod = {c['codcli'] for c in _carteira_no_escopo() if c.get('codcli') is not None}
-        rows = provider_sql.categorias_dados({'role': 'admin'}, codclis=cod)
+        rows = provider_sql.categorias_dados({'role': 'admin'}, codclis=cod, periodo=periodo)
     else:
         # Carteira por CADASTRO: admin agrega tudo (+ override ?supervisor= do dashboard);
         # supervisor/vendedor restringem aos codclis do cadastro (sem RBAC de venda).

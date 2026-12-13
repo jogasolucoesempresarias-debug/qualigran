@@ -45,7 +45,7 @@
   @media (max-width: 1150px) { .g2, .g2i, .g4 { grid-template-columns: 1fr; } }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; min-width: 0; }
   .card h3 { font-size: .72rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
-  .chart-box { position: relative; height: 290px; } .chart-box.alto { height: 330px; } .chart-box.baixo { height: 230px; }
+  .chart-box { position: relative; height: 290px; } .chart-box.alto { height: 330px; } .chart-box.baixo { height: 260px; }
   .mapa { height: 380px; border-radius: 8px; background: var(--surface2); }
   .leaflet-container { background: var(--surface2) !important; }
   .leaflet-container { font-family: 'DM Sans', sans-serif; }
@@ -292,23 +292,69 @@ function grafico(id, tipo, data, o) {
     responsive: true, maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: o.tooltip } } },
     scales: { y: { ticks: { callback: o.y } } } } });
 }
+// Rosca com valor: legenda "Nome · R$ x · y%" e o % dentro da fatia (quando a fatia tem espaço)
+const pluginPctFatia = {
+  id: 'pctFatia',
+  afterDatasetsDraw(chart) {
+    const ds = chart.data.datasets[0]; if (!ds) return;
+    const tot = ds.data.reduce((s, v) => s + (v || 0), 0); if (!tot) return;
+    const { ctx } = chart; ctx.save();
+    ctx.font = '600 11px "DM Sans", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#0b1220';
+    chart.getDatasetMeta(0).data.forEach((arc, i) => {
+      const p = (ds.data[i] || 0) / tot; if (p < 0.06) return;
+      const pos = arc.tooltipPosition(); ctx.fillText(NUM1.format(p * 100) + '%', pos.x, pos.y);
+    });
+    ctx.restore();
+  },
+};
 function rosca(id, rows) {
   if (_graficos[id]) _graficos[id].destroy();
   const tot = rows.reduce((s, x) => s + x.v, 0);
+  const cores = PALETA();
   _graficos[id] = new Chart(document.getElementById(id), { type: 'doughnut',
-    data: { labels: rows.map(x => x.nome || '—'), datasets: [{ data: rows.map(x => x.v), backgroundColor: PALETA(), borderWidth: 0 }] },
-    options: { responsive: true, maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+    data: { labels: rows.map(x => x.nome || '—'), datasets: [{ data: rows.map(x => x.v), backgroundColor: cores, borderWidth: 0 }] },
+    plugins: [pluginPctFatia],
+    options: { responsive: true, maintainAspectRatio: false, cutout: '52%', plugins: {
+      legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10.5 },
+        generateLabels: ch => ch.data.labels.map((l, i) => ({
+          text: `${l} · ${compacto(ch.data.datasets[0].data[i])} · ${NUM1.format((ch.data.datasets[0].data[i] || 0) / (tot || 1) * 100)}%`,
+          fillStyle: cores[i % cores.length], strokeStyle: cores[i % cores.length], lineWidth: 0, hidden: false, index: i,
+          fontColor: cssv('--text') })) } },
       tooltip: { callbacks: { label: c => `${c.label}: ${BRL.format(c.parsed)} (${NUM1.format(c.parsed / tot * 100)}%)` } } } } });
 }
+
+// Barras com o valor e o % escritos na ponta (sem eixo: os números encavalavam)
+const pluginValorBarra = {
+  id: 'valorBarra',
+  afterDatasetsDraw(chart) {
+    const ds = chart.data.datasets[0]; if (!ds) return;
+    const tot = ds.data.reduce((s, v) => s + (v || 0), 0) || 1;
+    const { ctx, chartArea } = chart; ctx.save();
+    ctx.font = '500 10.5px "DM Sans", sans-serif'; ctx.textBaseline = 'middle'; ctx.fillStyle = cssv('--text') || '#e2e8f0';
+    chart.getDatasetMeta(0).data.forEach((bar, i) => {
+      const t = `${compacto(ds.data[i] || 0)} · ${NUM1.format((ds.data[i] || 0) / tot * 100)}%`;
+      const w = ctx.measureText(t).width;
+      if (bar.x + 6 + w <= chartArea.right) {            // cabe depois da barra
+        ctx.fillStyle = cssv('--text') || '#e2e8f0'; ctx.textAlign = 'left'; ctx.fillText(t, bar.x + 6, bar.y);
+      } else {                                            // não cabe: dentro da barra, no fim dela
+        ctx.fillStyle = '#0b1220'; ctx.textAlign = 'right'; ctx.fillText(t, bar.x - 6, bar.y);
+      }
+    });
+    ctx.restore();
+  },
+};
 function barras(id, rows) {
   if (_graficos[id]) _graficos[id].destroy();
   const tot = rows.reduce((s, x) => s + x.v, 0);
   _graficos[id] = new Chart(document.getElementById(id), { type: 'bar',
     data: { labels: rows.map(x => x.nome || '—'), datasets: [{ data: rows.map(x => x.v), backgroundColor: cssv('--accent') }] },
-    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false },
-      tooltip: { callbacks: { label: c => `${BRL.format(c.parsed.x)} (${NUM1.format(c.parsed.x / tot * 100)}%)` } } },
-      scales: { x: { ticks: { callback: v => compacto(v) } }, y: { ticks: { font: { size: 10 } } } } } });
+    plugins: [pluginValorBarra],
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, layout: { padding: { right: 8 } },
+      plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: c => `${BRL.format(c.parsed.x)} (${NUM1.format(c.parsed.x / tot * 100)}%)` } } },
+      scales: { x: { display: false, beginAtZero: true }, y: { ticks: { font: { size: 10 } }, grid: { display: false } } } } });
 }
+
 function tabela(id, rows, cab, cel, clique) {
   const max = Math.max(1, ...rows.map(x => x.v));
   const t = document.getElementById(id);
