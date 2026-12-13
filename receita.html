@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Receita</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<script src="/static/fetch-resiliente.js"></script>
+<link rel="stylesheet" href="/static/tooltips.css">
+<script defer src="/static/tooltips.js"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'DM Sans', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+  .dashboard { padding: 24px; max-width: 1600px; margin: 0 auto; }
+  .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 14px; }
+  .top-bar h1 { font-size: 1.3rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--accent2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .meta { font-size: 0.74rem; color: var(--text-dim); font-family: 'JetBrains Mono', monospace; }
+  .btn-sm { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-weight: 500; font-size: 0.78rem; border-radius: 7px; cursor: pointer; }
+  .btn-sm:hover { border-color: var(--accent); color: var(--accent); }
+
+  .filtros { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; margin-bottom: 14px;
+             display: grid; gap: 10px 14px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; }
+  .filtros label { display: block; font-size: 0.66rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+  .filtros select, .filtros input { width: 100%; padding: 7px 9px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 7px; font: inherit; font-size: 0.8rem; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+  .chip { background: rgba(var(--accent-rgb), .12); color: var(--accent); border: 1px solid rgba(var(--accent-rgb), .35); border-radius: 999px; padding: 3px 10px; font-size: .74rem; cursor: pointer; }
+  .chip::after { content: ' ×'; font-weight: 700; }
+
+  .kpis { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 14px; }
+  .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; }
+  .kpi .l { font-size: .64rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .05em; }
+  .kpi .v { font-family: 'JetBrains Mono', monospace; font-size: 1.15rem; font-weight: 600; margin-top: 4px; }
+  .kpi .d { font-size: .7rem; margin-top: 3px; color: var(--text-dim); }
+  .up { color: var(--green) !important; } .down { color: var(--red) !important; }
+
+  .grade { display: grid; gap: 14px; margin-bottom: 14px; }
+  .g2 { grid-template-columns: 1.7fr 1fr; } .g2i { grid-template-columns: 1fr 1fr; } .g4 { grid-template-columns: repeat(4, 1fr); }
+  @media (max-width: 1150px) { .g2, .g2i, .g4 { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; min-width: 0; }
+  .card h3 { font-size: .72rem; font-weight: 700; color: var(--text-dim); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
+  .chart-box { position: relative; height: 290px; } .chart-box.alto { height: 330px; } .chart-box.baixo { height: 230px; }
+  .mapa { height: 380px; border-radius: 8px; background: var(--surface2); }
+  .leaflet-container { background: var(--surface2) !important; }
+  .leaflet-container { font-family: 'DM Sans', sans-serif; }
+  .acum .num { font-family: 'JetBrains Mono', monospace; font-size: 1.6rem; font-weight: 700; margin: 6px 0; }
+  .barra { height: 12px; background: var(--surface2); border-radius: 6px; overflow: hidden; margin: 10px 0 6px; }
+  .barra > div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+
+  table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+  th { text-align: left; font-size: .64rem; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th.num, td.num { text-align: right; font-family: 'JetBrains Mono', monospace; }
+  tbody tr { cursor: pointer; } tbody tr:hover { background: rgba(var(--accent-rgb), .06); }
+  .bar-td { position: relative; } .bar-td i { position: absolute; left: 0; top: 4px; bottom: 4px; background: rgba(var(--accent-rgb), .16); border-radius: 3px; }
+  .bar-td span { position: relative; }
+  .cliente-banner { background: rgba(var(--accent-rgb), .08); border: 1px solid rgba(var(--accent-rgb), .3); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: .85rem; }
+  .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60vh; gap: 14px; }
+  .hidden { display: none !important; }
+  .carregando { opacity: .45; transition: opacity .2s; pointer-events: none; }
+</style>
+</head>
+<body data-page="receita">
+
+<div id="loading" class="loading-screen">
+  <img src="/static/joga-loader.svg" alt="JOGA" width="78" height="78" style="object-fit: contain;">
+  <div style="color: var(--text-dim); font-size: 0.85rem;">Carregando receita...</div>
+</div>
+
+<div id="app" class="dashboard hidden">
+  <div class="top-bar" data-joga-header data-titulo="Receita"></div>
+  <script src="/static/joga-header.js"></script>
+
+  <div class="filtros">
+    <div><label>Período</label><select id="f_periodo"></select></div>
+    <div id="box_de" class="hidden"><label>De</label><input type="date" id="f_de"></div>
+    <div id="box_ate" class="hidden"><label>Até</label><input type="date" id="f_ate"></div>
+    <div><label>Filial</label><select id="f_filial"><option value="">Todas</option></select></div>
+    <div><label>Mercado</label><select id="f_mercado"><option value="">Todos</option><option value="interno">Interno</option><option value="externo">Externo</option></select></div>
+    <div><label>Tipo de pedra</label><select id="f_tipo"><option value="">Todos</option></select></div>
+    <div><label>Linha</label><select id="f_linha"><option value="">Todas</option></select></div>
+    <div><label>Forma de pagamento</label><select id="f_cobranca"><option value="">Todas</option></select></div>
+    <div><label>Vendedor</label><input id="f_vendedor" list="dl_vendedor" placeholder="Todos · digite"><datalist id="dl_vendedor"></datalist></div>
+    <div><label>Material</label><input id="f_material" list="dl_material" placeholder="Todos · digite"><datalist id="dl_material"></datalist></div>
+    <div><button class="btn-sm" id="btn_limpar" type="button" style="width:100%">Limpar filtros</button></div>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div id="cliente_banner" class="cliente-banner hidden"></div>
+
+  <div id="conteudo">
+    <div class="kpis" id="kpis"></div>
+
+    <div class="grade g2">
+      <div class="card"><h3 id="t_mensal">Mês a mês × mesmo mês do ano anterior</h3><div class="chart-box alto"><canvas id="ch_mensal"></canvas></div></div>
+      <div class="card acum" id="acum"></div>
+    </div>
+
+    <div class="grade g2i">
+      <div class="card"><h3>Venda por estado <span class="meta">(clique para filtrar)</span></h3><div id="mapa_uf" class="mapa"></div></div>
+      <div class="card"><h3>Venda por cidade do cliente</h3><div id="mapa_cid" class="mapa"></div></div>
+    </div>
+
+    <div class="grade g4">
+      <div class="card"><h3>Por filial</h3><div class="chart-box baixo"><canvas id="ch_filial"></canvas></div></div>
+      <div class="card"><h3>Por linha</h3><div class="chart-box baixo"><canvas id="ch_linha"></canvas></div></div>
+      <div class="card"><h3>Por tipo de pedra</h3><div class="chart-box baixo"><canvas id="ch_tipo"></canvas></div></div>
+      <div class="card"><h3>Forma de pagamento</h3><div class="chart-box baixo"><canvas id="ch_cobranca"></canvas></div></div>
+    </div>
+
+    <div class="grade g2">
+      <div class="card"><h3>Preço médio por m² mês a mês × ano anterior</h3><div class="chart-box"><canvas id="ch_preco"></canvas></div></div>
+      <div class="card"><h3>Por espessura (cm)</h3><div class="chart-box"><canvas id="ch_esp"></canvas></div></div>
+    </div>
+
+    <div class="grade g2i">
+      <div class="card"><h3>Clientes <span class="meta">(clique para ver o cliente)</span></h3><table id="tb_cli"></table></div>
+      <div class="card"><h3>Materiais <span class="meta">(clique para ver o material)</span></h3><table id="tb_mat"></table></div>
+    </div>
+    <div class="card hidden" id="card_nunca" style="margin-bottom:14px">
+      <h3>Para quem oferecer: compram de você e nunca levaram <span id="nunca_mat"></span></h3>
+      <table id="tb_nunca"></table>
+    </div>
+    <div class="grade g2i">
+      <div class="card"><h3>Cidades</h3><table id="tb_cid"></table></div>
+      <div class="card"><h3>Vendedores <span class="meta">(clique para filtrar)</span></h3><table id="tb_vend"></table></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const BRL2 = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 2 });
+const NUM = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+const NUM1 = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+const MES = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const compacto = v => Math.abs(v) >= 1e6 ? 'R$ ' + NUM1.format(v / 1e6) + ' mi' : Math.abs(v) >= 1e3 ? 'R$ ' + NUM.format(v / 1e3) + ' mil' : BRL.format(v);
+const pct = (a, b) => (b ? (a / b - 1) : null);
+const PALETA = () => [cssv('--accent') || '#38bdf8', cssv('--accent2') || '#818cf8', '#34d399', '#fbbf24', '#f87171', '#a78bfa', '#f472b6', '#2dd4bf', '#fb923c', '#94a3b8'];
+
+// filtros "de clique" (cliente e UF não têm campo: viram chips)
+const extra = { cliente: null, clienteNome: '', uf: null };
+let OPC = null, _graficos = {}, _mapaUf = null, _mapaCid = null, _camadaUf = null, _camadaCid = null, _geoUf = null, _munCoord = null;
+
+async function init() {
+  OPC = await window.fetchJSON('/api/receita/opcoes');
+  if (!OPC || !OPC.ok) { document.getElementById('loading').innerHTML = '<div>Receita indisponível.</div>'; return; }
+  const fill = (id, lista, valor = 'cod', rot = 'nome') =>
+    lista.forEach(o => { const op = document.createElement('option'); op.value = o[valor]; op.textContent = o[rot]; document.getElementById(id).appendChild(op); });
+  fill('f_periodo', OPC.periodos); document.getElementById('f_periodo').value = '2anos';
+  fill('f_filial', OPC.filiais); fill('f_tipo', OPC.tipos); fill('f_linha', OPC.linhas);
+  OPC.cobrancas.forEach(c => { const op = document.createElement('option'); op.value = c; op.textContent = c; document.getElementById('f_cobranca').appendChild(op); });
+  document.getElementById('dl_vendedor').innerHTML = OPC.vendedores.map(v => `<option value="${esc(v.nome)}">`).join('');
+  document.getElementById('dl_material').innerHTML = OPC.materiais.map(m => `<option value="${esc(m.nome)}">`).join('');
+  ['f_periodo', 'f_filial', 'f_mercado', 'f_tipo', 'f_linha', 'f_cobranca', 'f_de', 'f_ate', 'f_vendedor', 'f_material']
+    .forEach(id => document.getElementById(id).addEventListener('change', () => {
+      if (id === 'f_periodo') ['box_de', 'box_ate'].forEach(b => document.getElementById(b).classList.toggle('hidden', document.getElementById('f_periodo').value !== 'intervalo'));
+      carregar();
+    }));
+  document.getElementById('btn_limpar').onclick = () => {
+    ['f_filial', 'f_mercado', 'f_tipo', 'f_linha', 'f_cobranca', 'f_vendedor', 'f_material'].forEach(id => {
+      const el = document.getElementById(id); el.value = ''; delete el.dataset.jogaAntes; });
+    document.getElementById('f_periodo').value = '2anos';
+    ['box_de', 'box_ate'].forEach(b => document.getElementById(b).classList.add('hidden'));
+    extra.cliente = null; extra.clienteNome = ''; extra.uf = null;
+    carregar();
+  };
+  const [geo, mun] = await Promise.all([fetch('/static/geo/uf.geojson').then(r => r.json()), fetch('/static/geo/municipios.json').then(r => r.json())]);
+  _geoUf = geo; _munCoord = mun;
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('app').classList.remove('hidden');
+  montarMapas();
+  carregar();
+}
+
+function codPorNome(lista, nome) { const o = lista.find(x => x.nome === nome); return o ? o.cod : null; }
+
+function params() {
+  const v = id => document.getElementById(id).value;
+  const p = new URLSearchParams({ periodo: v('f_periodo') });
+  if (v('f_periodo') === 'intervalo') { p.set('de', v('f_de')); p.set('ate', v('f_ate')); }
+  ['filial', 'mercado', 'tipo', 'linha', 'cobranca'].forEach(k => { if (v('f_' + k)) p.set(k, v('f_' + k)); });
+  const vend = codPorNome(OPC.vendedores, v('f_vendedor')); if (vend != null) p.set('vendedor', vend);
+  const mat = codPorNome(OPC.materiais, v('f_material')); if (mat != null) p.set('material', mat);
+  if (extra.cliente != null) p.set('cliente', extra.cliente);
+  if (extra.uf) p.set('uf', extra.uf);
+  return p;
+}
+
+function chips() {
+  const c = [];
+  if (extra.cliente != null) c.push(['cliente', 'Cliente: ' + extra.clienteNome]);
+  if (extra.uf) c.push(['uf', 'Estado: ' + extra.uf]);
+  document.getElementById('chips').innerHTML = c.map(([k, t]) => `<span class="chip" data-k="${k}">${esc(t)}</span>`).join('');
+  document.querySelectorAll('#chips .chip').forEach(el => el.onclick = () => {
+    if (el.dataset.k === 'cliente') { extra.cliente = null; extra.clienteNome = ''; } else extra.uf = null;
+    carregar();
+  });
+}
+
+let _req = 0;
+async function carregar() {
+  chips();
+  const n = ++_req;
+  document.getElementById('conteudo').classList.add('carregando');
+  const d = await window.fetchJSON('/api/receita?' + params().toString());
+  if (n !== _req) return;                                   // chegou uma resposta mais nova
+  document.getElementById('conteudo').classList.remove('carregando');
+  if (!d || !d.ok) { document.getElementById('kpis').innerHTML = '<div class="meta">Não foi possível carregar.</div>'; return; }
+  render(d);
+}
+
+function kpi(rot, v, ant, fmt, dica) {
+  const p = pct(v, ant);
+  const d = p == null ? '' : `<div class="d ${p >= 0 ? 'up' : 'down'}">${p >= 0 ? '▲' : '▼'} ${NUM1.format(Math.abs(p) * 100)}% vs ano anterior</div>`;
+  return `<div class="kpi" ${dica ? `title="${esc(dica)}"` : ''}><div class="l">${rot}</div><div class="v">${fmt(v)}</div>${d}</div>`;
+}
+
+function render(d) {
+  const k = d.kpis, a = d.kpis_ant, per = d.periodo;
+  const f = s => s.split('-').reverse().join('/');
+  document.getElementById('t_mensal').textContent = `Mês a mês × mesmo mês do ano anterior · ${per.rotulo} (${f(per.de)} a ${f(per.ate)})`;
+  document.getElementById('kpis').innerHTML = [
+    kpi('Valor faturado', k.valor, a.valor, v => BRL.format(v), 'Produto + seguro + outras despesas'),
+    kpi('Desconto', k.desconto, a.desconto, v => BRL.format(v)),
+    kpi('Seguro', k.seguro, a.seguro, v => BRL.format(v)),
+    kpi('Outras desp.', k.outras, a.outras, v => BRL.format(v)),
+    kpi('Quantidade m²', k.m2, a.m2, v => NUM.format(v) + ' m²'),
+    kpi('Pedidos', k.pedidos, a.pedidos, NUM.format, 'Cada pedido de cada filial conta uma vez'),
+    kpi('Valor médio do pedido', k.ticket, a.ticket, v => BRL.format(v)),
+    kpi('Clientes', k.clientes, a.clientes, NUM.format),
+    kpi('Materiais', k.materiais, a.materiais, NUM.format),
+    kpi('Preço médio / m²', k.preco_m2, a.preco_m2, v => BRL2.format(v)),
+  ].join('');
+
+  const ac = d.acumulado, p = ac.pct;
+  document.getElementById('acum').innerHTML = `<h3>Acumulado de ${ac.ano} × mesmo período de ${ac.ano - 1}</h3>
+    <div class="num">${BRL.format(ac.valor)}</div>
+    <div class="meta">até ${f(ac.ate)} · em ${ac.ano - 1} no mesmo período: ${BRL.format(ac.anterior)}</div>
+    <div class="barra"><div style="width:${Math.min(100, (p || 0) * 100)}%"></div></div>
+    <div style="font-size:.9rem;font-weight:600" class="${p != null && p >= 1 ? 'up' : 'down'}">${p == null ? '—' : NUM1.format(p * 100) + '% do mesmo período do ano anterior'}</div>
+    <div class="meta" style="margin-top:6px">${p == null ? '' : p >= 1 ? 'Já passou o ano anterior no mesmo ponto.' : `Faltam ${BRL.format(ac.anterior - ac.valor)} para empatar.`}</div>`;
+
+  const rot = d.mensal.map(m => MES[+m.mes.slice(5) - 1] + '/' + m.mes.slice(2, 4) + (m.parcial ? '*' : ''));
+  grafico('ch_mensal', 'bar', { labels: rot, datasets: [
+      { label: 'Período', data: d.mensal.map(m => m.valor), backgroundColor: cssv('--accent') },
+      { label: 'Ano anterior', data: d.mensal.map(m => m.anterior), backgroundColor: 'rgba(148,163,184,.45)' }] },
+    { tooltip: c => `${c.dataset.label}: ${BRL.format(c.parsed.y)}`, y: v => compacto(v) });
+  grafico('ch_preco', 'line', { labels: rot, datasets: [
+      { label: 'Preço / m²', data: d.mensal.map(m => m.preco_m2), borderColor: cssv('--accent'), tension: .3, spanGaps: true },
+      { label: 'Ano anterior', data: d.mensal.map(m => m.preco_m2_ant), borderColor: 'rgba(148,163,184,.8)', borderDash: [5, 4], tension: .3, spanGaps: true }] },
+    { tooltip: c => `${c.dataset.label}: ${BRL2.format(c.parsed.y)}`, y: v => 'R$ ' + NUM.format(v) });
+  rosca('ch_filial', d.por_filial); rosca('ch_linha', d.por_linha);
+  barras('ch_tipo', d.por_tipo.slice(0, 8)); barras('ch_cobranca', d.por_cobranca.slice(0, 8));
+  barras('ch_esp', d.por_espessura.filter(x => x.chave != null).map(x => ({ ...x, nome: NUM1.format(x.chave) + ' cm' })));
+
+  tabela('tb_cli', d.top_clientes, ['Cliente', 'Venda', 'Últ. compra'], x => [esc(x.nome), BRL.format(x.v), x.ult ? f(x.ult) : '—'],
+         x => { extra.cliente = x.chave; extra.clienteNome = x.nome; carregar(); });
+  tabela('tb_mat', d.top_materiais, ['Material', 'Venda', 'm²', 'R$/m²'], x => [esc(x.nome), BRL.format(x.v), NUM.format(x.m2), x.preco_m2 ? BRL2.format(x.preco_m2) : '—'],
+         x => { document.getElementById('f_material').value = x.nome; carregar(); });
+  tabela('tb_cid', d.top_cidades, ['Cidade', 'Venda', 'Clientes'], x => [esc(x.nome || 'Sem cidade'), BRL.format(x.v), NUM.format(x.c)]);
+  tabela('tb_vend', d.top_vendedores, ['Vendedor', 'Venda', 'Clientes'], x => [esc(x.nome), BRL.format(x.v), NUM.format(x.c)],
+         x => { document.getElementById('f_vendedor').value = x.nome; carregar(); });
+
+  const cn = document.getElementById('card_nunca');
+  if (d.nunca_compraram) {
+    document.getElementById('nunca_mat').textContent = document.getElementById('f_material').value;
+    tabela('tb_nunca', d.nunca_compraram, ['Cliente', 'Comprou no período', 'Últ. compra', 'Vendedor'],
+           x => [esc(x.nome) + ` <span class="meta">${esc(x.cidade || '')}</span>`, BRL.format(x.v), x.ult ? f(x.ult) : '—', esc(x.vendedor || '—')],
+           x => { extra.cliente = x.codcli; extra.clienteNome = x.nome; document.getElementById('f_material').value = ''; carregar(); });
+    cn.classList.remove('hidden');
+  } else cn.classList.add('hidden');
+  const cb = document.getElementById('cliente_banner');
+  if (d.cliente) {
+    cb.innerHTML = `<b>${esc(d.cliente.nome)}</b> · ${esc(d.cliente.cidade || '')}${d.cliente.uf ? '/' + esc(d.cliente.uf) : ''}
+      · primeira compra <b>${d.cliente.primeira ? f(d.cliente.primeira) : '—'}</b> · última compra <b>${d.cliente.ultima ? f(d.cliente.ultima) : '—'}</b>`;
+    cb.classList.remove('hidden');
+  } else cb.classList.add('hidden');
+  pintarMapas(d);
+}
+
+function grafico(id, tipo, data, o) {
+  if (_graficos[id]) _graficos[id].destroy();
+  _graficos[id] = new Chart(document.getElementById(id), { type: tipo, data, options: {
+    responsive: true, maintainAspectRatio: false, plugins: { tooltip: { callbacks: { label: o.tooltip } } },
+    scales: { y: { ticks: { callback: o.y } } } } });
+}
+function rosca(id, rows) {
+  if (_graficos[id]) _graficos[id].destroy();
+  const tot = rows.reduce((s, x) => s + x.v, 0);
+  _graficos[id] = new Chart(document.getElementById(id), { type: 'doughnut',
+    data: { labels: rows.map(x => x.nome || '—'), datasets: [{ data: rows.map(x => x.v), backgroundColor: PALETA(), borderWidth: 0 }] },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '58%', plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
+      tooltip: { callbacks: { label: c => `${c.label}: ${BRL.format(c.parsed)} (${NUM1.format(c.parsed / tot * 100)}%)` } } } } });
+}
+function barras(id, rows) {
+  if (_graficos[id]) _graficos[id].destroy();
+  const tot = rows.reduce((s, x) => s + x.v, 0);
+  _graficos[id] = new Chart(document.getElementById(id), { type: 'bar',
+    data: { labels: rows.map(x => x.nome || '—'), datasets: [{ data: rows.map(x => x.v), backgroundColor: cssv('--accent') }] },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => `${BRL.format(c.parsed.x)} (${NUM1.format(c.parsed.x / tot * 100)}%)` } } },
+      scales: { x: { ticks: { callback: v => compacto(v) } }, y: { ticks: { font: { size: 10 } } } } } });
+}
+function tabela(id, rows, cab, cel, clique) {
+  const max = Math.max(1, ...rows.map(x => x.v));
+  const t = document.getElementById(id);
+  t.innerHTML = `<thead><tr>${cab.map((h, i) => `<th class="${i ? 'num' : ''}">${h}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map((x, i) => { const c = cel(x);
+      return `<tr data-i="${i}"><td class="bar-td"><i style="width:${x.v / max * 100}%"></i><span>${c[0]}</span></td>${c.slice(1).map(v => `<td class="num">${v}</td>`).join('')}</tr>`; }).join('') +
+    (rows.length ? '' : `<tr><td colspan="${cab.length}" class="meta">Sem venda no filtro.</td></tr>`) + '</tbody>';
+  if (clique) t.querySelectorAll('tbody tr[data-i]').forEach(tr => tr.onclick = () => clique(rows[+tr.dataset.i]));
+}
+
+// ── mapas (Leaflet + OpenStreetMap/CARTO, malha do IBGE) ──
+// Sem mapa de fundo de terceiros (os gratuitos passaram a exigir chave): só a malha dos estados do IBGE,
+// servida pelo próprio app. O de cidades desenha os estados por baixo das bolhas.
+function montarMapas() {
+  const op = { zoomSnap: 0.25, scrollWheelZoom: false, attributionControl: true };
+  _mapaUf = L.map('mapa_uf', op).setView([-14.5, -52], 3.75);
+  _mapaCid = L.map('mapa_cid', op).setView([-14.5, -52], 3.75);
+  [_mapaUf, _mapaCid].forEach(m => m.attributionControl.addAttribution('malha: IBGE'));
+  L.geoJSON(_geoUf, { interactive: false, style: { color: 'rgba(148,163,184,.55)', weight: 1, fillColor: cssv('--surface') || '#1e293b', fillOpacity: .6 } }).addTo(_mapaCid);
+}
+function corEscala(t) {   // 0..1 → azul claro → forte
+  const l = 82 - Math.round(Math.sqrt(t) * 50);
+  return `hsl(205, 75%, ${l}%)`;
+}
+function pintarMapas(d) {
+  const porUf = Object.fromEntries(d.por_uf.map(x => [x.chave, x]));
+  const tot = d.por_uf.reduce((s, x) => s + x.v, 0), max = Math.max(1, ...d.por_uf.filter(x => x.chave !== 'EX').map(x => x.v));
+  if (_camadaUf) _mapaUf.removeLayer(_camadaUf);
+  _camadaUf = L.geoJSON(_geoUf, {
+    style: ft => { const x = porUf[ft.properties.uf]; const sel = extra.uf === ft.properties.uf;
+      return { fillColor: x ? corEscala(x.v / max) : 'transparent', fillOpacity: x ? .85 : 0, color: sel ? cssv('--accent') : 'rgba(148,163,184,.6)', weight: sel ? 3 : 1 }; },
+    onEachFeature: (ft, layer) => { const x = porUf[ft.properties.uf];
+      layer.bindTooltip(`<b>${ft.properties.uf}</b><br>${x ? BRL.format(x.v) + ' · ' + NUM1.format(x.v / tot * 100) + '%<br>' + NUM.format(x.c) + ' clientes' : 'sem venda'}`, { sticky: true });
+      layer.on('click', () => { extra.uf = extra.uf === ft.properties.uf ? null : ft.properties.uf; carregar(); }); },
+  }).addTo(_mapaUf);
+  if (porUf.EX) _mapaUf.attributionControl.setPrefix(`Exterior: ${BRL.format(porUf.EX.v)}`); else _mapaUf.attributionControl.setPrefix('');
+
+  if (_camadaCid) _mapaCid.removeLayer(_camadaCid);
+  _camadaCid = L.layerGroup();
+  const maxC = Math.max(1, ...d.por_cidade.map(x => x.v));
+  d.por_cidade.forEach(x => { const ll = _munCoord[x.chave]; if (!ll) return;
+    L.circleMarker(ll, { radius: 3 + Math.sqrt(x.v / maxC) * 20, color: cssv('--accent'), weight: 1, fillColor: cssv('--accent'), fillOpacity: .45 })
+      .bindTooltip(`<b>${esc(x.nome)}</b><br>${BRL.format(x.v)} · ${NUM.format(x.c)} clientes`).addTo(_camadaCid); });
+  _camadaCid.addTo(_mapaCid);
+  if (extra.uf) { const ft = _geoUf.features.find(f => f.properties.uf === extra.uf); if (ft) _mapaCid.fitBounds(L.geoJSON(ft).getBounds(), { padding: [10, 10] }); }
+  else _mapaCid.setView([-14.5, -52], 3.75);
+}
+
+init();
+</script>
+</body>
+</html>

@@ -48,6 +48,26 @@ Registro, Equipe e metas por produto (escopo da Sollis, não contratado aqui). C
 **seletor de período** (`static/periodo.js`: mês, 3/6/12 meses, ano, intervalo, com o ano anterior, que é o que o
 "Receita Mensal" do Tableau faz) e o **PDF de Vendedores**.
 
+### Tela Receita (`/receita`, 12/12/2026): a paridade com o Tableau
+Uma tela no lugar de **Receita Mensal + Raio-X Cliente + Raio-X Material** (no Tableau são a mesma tela com
+filtros diferentes). Código: `receita.py` (SQL, só modo Postgres), `receita.html`, rotas `/api/receita` e
+`/api/receita/opcoes` no `server.py`; item "Receita" no menu. Testes: `tests/test_receita.py`.
+- **Filtros**: período (mês, 3/6/12 meses, ano, ano anterior, ano anterior + atual, intervalo), filial, mercado,
+  tipo de pedra, linha, forma de pagamento, vendedor e material; clique em estado e cliente vira filtro;
+  botão "Limpar filtros".
+- **Comparação**: tudo contra o MESMO período do ano anterior. Acumulado do ano × mesmo ponto do ano anterior
+  (o "% atingido" do Tableau).
+- **Blocos**: cartões (faturado, desconto, seguro, outras despesas, m², pedidos, valor médio, clientes,
+  materiais, preço por m²); mês a mês; mapas por estado e por cidade; filial, linha, tipo de pedra e forma de
+  pagamento; preço por m² mês a mês; espessura (só CHAPA, porque no bloco o campo é a altura em metros); rankings.
+- **Com material escolhido**: "para quem oferecer", isto é, clientes que compraram no período e nunca levaram
+  o material (o "Who never" do Tableau).
+- **Com cliente escolhido**: primeira e última compra.
+- **Mapas**: Leaflet (CDN) + malha dos estados do IBGE e coordenadas por código IBGE, em `static/geo/`
+  (`FONTES.md`). Sem mapa de fundo de terceiros: os gratuitos passaram a exigir chave.
+- O extrator grava no `faturamento_vendas` as colunas `desconto`, `seguro`, `outras_desp`, `cobranca`, `cidade`,
+  `cod_ibge` e `uf_cliente` (cidade e UF do cadastro; o IBGE só quando a UF do município bate com a do cliente).
+
 ## Levar uma melhoria do produto para cá
 É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
 tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.

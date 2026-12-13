@@ -30,6 +30,7 @@
   const GRUPOS = [
     { nome: 'Vendas', itens: [
       { href: '/', rotulo: 'Dashboard', ic: '📊' },
+      { href: '/receita', rotulo: 'Receita', ic: '🗺️' },
       { href: '/metas', rotulo: 'Metas', ic: '🎯' },
       { href: '/carteira', rotulo: 'Carteira', ic: '👥' },
       { href: '/vendedores', rotulo: 'Vendedores', ic: '👔', exceto: ['vendedor'] },

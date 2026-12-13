@@ -6995,6 +6995,49 @@ def categorias_page():
     return send_from_directory('.', 'categorias.html')
 
 
+# ── Receita (Qualigran): Receita Mensal + Raio-X Cliente + Raio-X Material do Tableau numa tela só ──
+@app.route('/receita')
+@login_required
+def receita_page():
+    return send_from_directory('.', 'receita.html')
+
+
+@app.route('/api/receita')
+@login_required
+def api_receita():
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só com a base do ERP'}), 404
+    import receita
+    chaves = ('periodo', 'de', 'ate', 'filial', 'tipo', 'linha', 'vendedor', 'material', 'cliente', 'mercado', 'cobranca', 'uf')
+    params = {k: request.args.get(k, '') for k in chaves}
+    key = cache_key_for_user('receita:v1', params)
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    try:
+        resp = receita.dados(params, _rbac_sql())
+    except Exception as e:
+        print(f"[ERRO] /api/receita: {e}")
+        return jsonify({'ok': False, 'error': 'Falha ao montar a receita'}), 500
+    _cache_set(key, resp, 'dax_agregado')
+    return jsonify(resp)
+
+
+@app.route('/api/receita/opcoes')
+@login_required
+def api_receita_opcoes():
+    if CONFIG['data_source'] != 'postgres':
+        return jsonify({'ok': False, 'error': 'Disponível só com a base do ERP'}), 404
+    import receita
+    key = 'multpel:receita:opcoes:v1'
+    cached = _cache_get(key)
+    if cached:
+        return jsonify(cached)
+    resp = {'ok': True, **receita.opcoes()}
+    _cache_set(key, resp, 'metadata')
+    return jsonify(resp)
+
+
 @app.route('/mix')
 @login_required
 def mix_page():
