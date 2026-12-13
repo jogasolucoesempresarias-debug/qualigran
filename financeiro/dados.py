@@ -122,6 +122,11 @@ WHERE coalesce(c.total_cx, 0) <> 0
   -- sem contrapartida e com cara de movimento entre contas (saque p/ transferência, ajuste de saldo): não é resultado
   AND NOT ((coalesce(c.d_cod_cta, 0) = 0 OR coalesce(c.c_cod_cta, 0) = 0)
            AND coalesce(c.hist_cx, '') ~* '(TRANSF|AJUSTE|ACERTO DE (CAIXA|SALDO)|SALDO INICIAL|ESTORNO|SAQUE CAIXA)')
+  -- LOTE de baixa: "PG. - <fornecedor> DOCs : ..." / "REC. - <cliente> DOCs : ..." é o lado do banco de títulos que já
+  -- estão nas baixas (conferido 13/12/2026: 2024+ R$ 7,7 mi de "PG.", 92 por cento com baixa da mesma pessoa no mesmo dia, R$ 5 mi
+  -- centavo a centavo). Somar o lote = contar o pagamento duas vezes.
+  AND NOT ((coalesce(c.d_cod_cta, 0) = 0 OR coalesce(c.c_cod_cta, 0) = 0)
+           AND coalesce(c.hist_cx, '') ~* '^ *(PG|REC|RECEB)[.] ')
 """
 
 
@@ -147,25 +152,89 @@ def _sinal(linha, mov):
     return 1 if mov == 'E' else -1
 
 
-def dre_valores(cur, meses, regime='competencia'):
-    """{(ano, mês): {chave_linha: valor}} — despesas positivas aqui; o sinal de exibição é aplicado em montar_dre."""
+# ─────────────────────────── classificação sugerida ───────────────────────────
+# Pagamento sem conta gerencial ganha a linha do DRE em que o MESMO fornecedor é classificado nas outras vezes, desde
+# que ela seja dominante (>= 80% do valor já classificado dele) e venha de pelo menos 3 lançamentos (a conta exibida é
+# a mais usada dentro dessa linha). Fica marcado como
+# "sugerida" na tela e exportável para o financeiro corrigir no ERP: a correção definitiva é na origem.
+SUG_MIN_PARTICIPACAO = 0.8
+SUG_MIN_LANCAMENTOS = 3
+_SUG_CACHE = {'chave': None, 'mapa': {}}
+_PCH = "upper(trim(coalesce(pessoa, '')))"
+
+
+def _linha(contas, cta):
+    return contas.get(cta, ('', '', 'sem_conta'))[2] if cta else 'sem_conta'
+
+
+def _sem_conta_ctas(contas):
+    return [k for k, v in contas.items() if v[2] == 'sem_conta'] + [0, -1]
+
+
+def sugestoes(cur, contas=None):
+    """{FORNECEDOR: (cta, participação, nº de lançamentos)}, recalculado a cada carga nova do ERP."""
+    contas = contas or _contas(cur)[0]
+    cur.execute("SELECT max(id) FROM redsis_carga WHERE ok")
+    chave = cur.fetchone()[0]
+    if chave is not None and _SUG_CACHE['chave'] == chave:
+        return _SUG_CACHE['mapa']
+    sem = _sem_conta_ctas(contas)
+    nomes_conta = {v[1].upper() for v in contas.values() if not v[0]}   # "pessoa" que é banco/caixa não é fornecedor
+    cur.execute(f"""SELECT {_PCH}, cta, sum(valor), count(*) FROM ({_SQL_LANC}) l
+                    WHERE mov = 'E' AND coalesce(trim(pessoa), '') <> '' AND NOT (cta = ANY(%s)) GROUP BY 1, 2""", (sem,))
+    # Dominância pela LINHA do DRE, não pela conta: o mesmo fornecedor de beneficiamento cai ora em "polimento", ora
+    # em "serrada" (mesma linha). Movimento que não é natureza de despesa (cheque devolvido, empréstimo) fica fora da base.
+    por = defaultdict(lambda: defaultdict(lambda: {'v': 0.0, 'n': 0, 'ctas': defaultdict(float)}))
+    for pessoa, cta, v, n in cur.fetchall():
+        ln = _linha(contas, cta)
+        if float(v or 0) <= 0 or ln in ('fora', 'sem_conta', 'receita_venda'):
+            continue
+        d = por[pessoa][ln]
+        d['v'] += float(v); d['n'] += n; d['ctas'][cta] += float(v)
+    mapa = {}
+    for pessoa, linhas in por.items():
+        if pessoa in nomes_conta:
+            continue
+        tot = sum(d['v'] for d in linhas.values())
+        ln, d = max(linhas.items(), key=lambda x: x[1]['v'])
+        if tot > 0 and d['v'] / tot >= SUG_MIN_PARTICIPACAO and d['n'] >= SUG_MIN_LANCAMENTOS:
+            cta = max(d['ctas'].items(), key=lambda x: x[1])[0]      # a conta mais usada dentro da linha
+            mapa[pessoa] = (cta, d['v'] / tot, d['n'])
+    _SUG_CACHE.update(chave=chave, mapa=mapa)
+    return mapa
+
+
+def _lancs(cur, contas, d0, d1, regime, sug, por_mes=False):
+    """Lançamentos agregados -> (mês|(), mov, conta efetiva, sugerida?, valor, nº). A pessoa só entra no GROUP BY
+    para o que está sem conta (é o que a sugestão precisa), para a agregação continuar pequena."""
+    col, extra = _filtro_regime(regime)
+    sem = _sem_conta_ctas(contas)
+    mapa = sugestoes(cur, contas) if sug else {}
+    g = f"extract(year FROM {col})::int AS a, extract(month FROM {col})::int AS m, " if por_mes else ''
+    gb = 'a, m, ' if por_mes else ''
+    cur.execute(f"""SELECT {g} mov, cta, CASE WHEN cta = ANY(%s) THEN {_PCH} END AS pch, sum(valor), count(*)
+                    FROM ({_SQL_LANC}) l WHERE {col} BETWEEN %s AND %s AND {extra}
+                    GROUP BY {gb} mov, cta, pch""", (sem, d0, d1))
+    for r in cur.fetchall():
+        *mes, mov, cta, pch, v, n = r
+        sg = mapa.get(pch) if (mov == 'E' and pch) else None
+        yield tuple(mes), mov, (sg[0] if sg else cta), bool(sg), float(v or 0), n
+
+
+def dre_valores(cur, meses, regime='competencia', sug=True):
+    """{(ano, mês): {chave_linha: valor}}: despesas positivas aqui; o sinal de exibição é aplicado em montar_dre."""
     contas, _ = _contas(cur)
     meses = sorted(set(meses))
-    d0 = date(meses[0][0], meses[0][1], 1)
-    a, m = meses[-1]
-    d1 = date(a + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
-    col, extra = _filtro_regime(regime)
-    cur.execute(f"""SELECT extract(year FROM {col})::int, extract(month FROM {col})::int, mov, cta, sum(valor)
-                    FROM ({_SQL_LANC}) l WHERE {col} BETWEEN %s AND %s AND {extra} GROUP BY 1, 2, 3, 4""", (d0, d1))
+    d0, d1 = _intervalo(meses)
     out = defaultdict(lambda: defaultdict(float))
     alvo = set(meses)
-    for ano, mes, mov, cta, v in cur.fetchall():
-        if (ano, mes) not in alvo:
+    for mes, mov, cta, _sg, v, _n in _lancs(cur, contas, d0, d1, regime, sug, por_mes=True):
+        if mes not in alvo:
             continue
-        linha = contas.get(cta, ('', '', 'sem_conta'))[2] if cta else 'sem_conta'
+        linha = _linha(contas, cta)
         if linha == 'sem_conta' and mov == 'S':
             linha = 'receita_venda'                          # entrada sem conta: recebimento de cliente
-        out[(ano, mes)][linha] += _sinal(linha, mov) * float(v or 0)
+        out[mes][linha] += _sinal(linha, mov) * v
     if regime == 'caixa':
         for k in alvo:
             out[k]['receita'] = out[k].pop('receita_venda', 0.0)
@@ -197,14 +266,14 @@ def _pct(v, base):
     return (v / base) if base else None
 
 
-def montar_dre(meses, regime='competencia'):
+def montar_dre(meses, regime='competencia', sug=True):
     """Mesmo formato da DRE da Tabela Auditoria: {modo, estrutura:[{linha,tipo,key,valor,pct|meses,total}], meses}.
     Acumulado (1 mês ou ?acumulado=1) traz também o mesmo período do ano anterior (análise horizontal)."""
     with _conn() as c:
         cur = c.cursor()
-        vals = dre_valores(cur, meses, regime)
-        ant = dre_valores(cur, [(a - 1, m) for a, m in meses], regime)
-        classificado = _classificacao(cur, meses, regime)
+        vals = dre_valores(cur, meses, regime, sug)
+        ant = dre_valores(cur, [(a - 1, m) for a, m in meses], regime, sug)
+        classificado = _classificacao(cur, meses, regime, sug)
     por_mes = {k: _subtotais(v) for k, v in vals.items()}
     total = _subtotais(_somar(vals.values()))
     total_ant = _subtotais(_somar(ant.values()))
@@ -221,7 +290,7 @@ def montar_dre(meses, regime='competencia'):
             item['total'], item['total_pct'] = total[key], _pct(total[key], rb)
         estrutura.append(item)
     nomes = [f"{MESES_ABREV[m - 1]}/{str(a)[2:]}" for a, m in sorted(por_mes)]
-    return {'ok': True, 'modo': 'mensal' if len(meses) > 1 else 'acumulado', 'regime': regime,
+    return {'ok': True, 'modo': 'mensal' if len(meses) > 1 else 'acumulado', 'regime': regime, 'sug': sug,
             'meses': nomes, 'chaves': [f'{a}-{m:02d}' for a, m in sorted(por_mes)],
             'estrutura': estrutura, 'classificado': classificado}
 
@@ -244,48 +313,50 @@ def _intervalo(meses):
     return d0, date(a + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
 
 
-def _classificacao(cur, meses, regime):
-    """% do que saiu (pagamentos) que tem conta gerencial — o termômetro da confiança do DRE."""
+def _classificacao(cur, meses, regime, sug=True):
+    """Quanto do que saiu tem conta: no ERP, pela sugestão, e o que sobra a classificar."""
     contas, _ = _contas(cur)
     d0, d1 = _intervalo(meses)
-    col, extra = _filtro_regime(regime)
-    cur.execute(f"""SELECT cta, sum(valor) FROM ({_SQL_LANC}) l
-                    WHERE mov = 'E' AND {col} BETWEEN %s AND %s AND {extra} GROUP BY 1""", (d0, d1))
-    tot = sem = 0.0
-    for cta, v in cur.fetchall():
-        v = float(v or 0)
+    tot = sem_erp = sugerido = 0.0
+    for _, mov, cta, sg, v, _n in _lancs(cur, contas, d0, d1, regime, sug):
+        if mov != 'E':
+            continue
         tot += v
-        if not cta or contas.get(cta, ('', '', 'sem_conta'))[2] == 'sem_conta':
-            sem += v
-    return {'pago': tot, 'sem_conta': sem, 'pct_classificado': (1 - sem / tot) if tot else None}
+        if sg:
+            sugerido += v
+            sem_erp += v
+        elif _linha(contas, cta) == 'sem_conta':
+            sem_erp += v
+    resto = sem_erp - sugerido
+    return {'pago': tot, 'sem_conta': resto, 'sem_conta_erp': sem_erp, 'sugerido': sugerido,
+            'pct_classificado': (1 - resto / tot) if tot else None,
+            'pct_classificado_erp': (1 - sem_erp / tot) if tot else None}
 
 
-def dre_detalhe(meses, regime='competencia', linha=None):
-    """Despesas/receitas do período por linha do DRE → conta gerencial (com o total de cada uma)."""
+def dre_detalhe(meses, regime='competencia', linha=None, sug=True):
+    """Despesas/receitas do período por linha do DRE -> conta gerencial (a parte sugerida vem em item próprio)."""
     with _conn() as c:
         cur = c.cursor()
         contas, _ = _contas(cur)
         d0, d1 = _intervalo(meses)
-        col, extra = _filtro_regime(regime)
-        cur.execute(f"""SELECT mov, cta, sum(valor), count(*) FROM ({_SQL_LANC}) l
-                        WHERE {col} BETWEEN %s AND %s AND {extra} GROUP BY 1, 2""", (d0, d1))
         grupos = defaultdict(lambda: {'total': 0.0, 'contas': defaultdict(lambda: {'total': 0.0, 'n': 0})})
-        for mov, cta, v, n in cur.fetchall():
-            k, nome, ln = contas.get(cta, ('', 'Sem conta', 'sem_conta')) if cta else ('', 'Sem conta', 'sem_conta')
+        for _, mov, cta, sg, v, n in _lancs(cur, contas, d0, d1, regime, sug):
+            ln = _linha(contas, cta)
             if ln == 'sem_conta' and mov == 'S':
                 continue                                     # entrada sem conta = recebimento (já está na receita)
             if ln in ('receita_venda', 'fora') or (linha and ln != linha):
                 continue
-            val = _sinal(ln, mov) * float(v or 0)
+            k, nome, _ = contas.get(cta, ('', 'Sem conta', ''))
+            val = _sinal(ln, mov) * v
             g = grupos[ln]
             g['total'] += val
-            cc = g['contas'][(cta if ln != 'sem_conta' else 0, k, nome if ln != 'sem_conta' else 'Sem conta')]
-            cc['total'] += val
-            cc['n'] += n
+            chave = (0, '', 'Sem conta', False) if ln == 'sem_conta' else (cta, k, nome, sg)
+            g['contas'][chave]['total'] += val
+            g['contas'][chave]['n'] += n
     lista = []
     for ln, g in grupos.items():
-        cts = [{'cta': cta, 'codigo': k, 'nome': nome, 'total': d['total'], 'n': d['n']}
-               for (cta, k, nome), d in g['contas'].items() if abs(d['total']) > 0.005]
+        cts = [{'cta': cta, 'codigo': k, 'nome': nome, 'sugerido': sg, 'total': d['total'], 'n': d['n']}
+               for (cta, k, nome, sg), d in g['contas'].items() if abs(d['total']) > 0.005]
         cts.sort(key=lambda x: -abs(x['total']))
         lista.append({'key': ln, 'linha': ROTULO.get(ln, ln), 'total': g['total'], 'contas': cts})
     ordem = {k: i for i, (_, _, k) in enumerate(DRE_LINHAS)}
@@ -293,25 +364,52 @@ def dre_detalhe(meses, regime='competencia', linha=None):
     return {'ok': True, 'grupos': lista}
 
 
-def dre_lancamentos(meses, regime, linha, cta, limite=200):
-    """Lançamentos de uma conta (ou da linha 'sem conta') no período — o fundo do drill."""
+ORIGEM = {'bx': 'Título pago', 'ab': 'Título em aberto', 'cx': 'Caixa'}
+
+
+def dre_lancamentos(meses, regime, linha, cta, limite=200, sug=True, sugerido=False):
+    """Lançamentos de uma conta, da parte sugerida dela, ou do que segue sem conta: o fundo do drill."""
     with _conn() as c:
         cur = c.cursor()
         contas, _ = _contas(cur)
         d0, d1 = _intervalo(meses)
         col, extra = _filtro_regime(regime)
+        sem = _sem_conta_ctas(contas)
+        mapa = sugestoes(cur, contas) if sug else {}
         if linha == 'sem_conta':
-            alvo = [k for k, v in contas.items() if v[2] == 'sem_conta'] + [0]
-            filtro, args = "mov = 'E' AND cta = ANY(%s)", [alvo]
+            filtro, args = f"mov = 'E' AND cta = ANY(%s) AND NOT ({_PCH} = ANY(%s))", [sem, list(mapa)]
+        elif sugerido:
+            pessoas = [p for p, (ct, _, _) in mapa.items() if ct == cta]
+            filtro, args = f"mov = 'E' AND cta = ANY(%s) AND {_PCH} = ANY(%s)", [sem, pessoas]
         else:
             filtro, args = 'cta = %s', [cta]
         cur.execute(f"""SELECT origem, mov, {col}, pessoa, hist, valor FROM ({_SQL_LANC}) l
                         WHERE {col} BETWEEN %s AND %s AND {extra} AND {filtro}
                         ORDER BY valor DESC LIMIT %s""", [d0, d1] + args + [limite])
-        ORIG = {'bx': 'Título pago', 'ab': 'Título em aberto', 'cx': 'Caixa'}
-        return {'ok': True, 'itens': [{'origem': ORIG.get(o, o), 'mov': mv, 'data': d.isoformat() if d else None,
+        return {'ok': True, 'itens': [{'origem': ORIGEM.get(o, o), 'mov': mv, 'data': d.isoformat() if d else None,
                                        'pessoa': p or '', 'hist': (h or '').strip(), 'valor': float(v or 0)}
                                       for o, mv, d, p, h, v in cur.fetchall()]}
+
+
+def sugestoes_planilha(meses, regime='competencia'):
+    """Todos os pagamentos sem conta do período, com a conta sugerida (quando há), para corrigir no ERP."""
+    with _conn() as c:
+        cur = c.cursor()
+        contas, _ = _contas(cur)
+        d0, d1 = _intervalo(meses)
+        col, extra = _filtro_regime(regime)
+        mapa = sugestoes(cur, contas)
+        cur.execute(f"""SELECT {col}, origem, pessoa, hist, valor FROM ({_SQL_LANC}) l
+                        WHERE {col} BETWEEN %s AND %s AND {extra} AND mov = 'E' AND cta = ANY(%s)
+                        ORDER BY valor DESC""", (d0, d1, _sem_conta_ctas(contas)))
+        linhas = []
+        for d, o, pessoa, hist, v in cur.fetchall():
+            sg = mapa.get((pessoa or '').upper().strip())
+            k, nome, ln = contas[sg[0]] if sg else ('', '', '')
+            linhas.append([d.isoformat() if d else '', ORIGEM.get(o, o), (pessoa or '').strip(), (hist or '').strip(),
+                           f'{float(v or 0):.2f}'.replace('.', ','), k, nome, ROTULO.get(ln, ''),
+                           f'{sg[1]:.0%}' if sg else '', str(sg[2]) if sg else ''])
+        return linhas
 
 
 def anos_disponiveis():

@@ -102,6 +102,10 @@
         <button data-r="competencia" class="on" title="Receita pela nota; despesa pela emissão do título (pago + em aberto)">Competência</button>
         <button data-r="caixa" title="O que de fato entrou e saiu do banco no mês">Caixa</button>
       </div>
+      <div class="seg" id="segSug">
+        <button data-s="1" class="on" title="Pagamento sem conta ganha a linha em que o mesmo fornecedor é classificado nas outras vezes (80% ou mais)">ERP + sugerida</button>
+        <button data-s="0" title="Só o que está classificado no ERP">Só ERP</button>
+      </div>
       <div class="seg" id="segModo">
         <button data-m="mensal" class="on" title="Uma coluna por mês e o total">Mês a mês</button>
         <button data-m="acumulado" title="Total do período comparado ao mesmo período do ano anterior">Acumulado × ano anterior</button>
@@ -129,7 +133,11 @@
       data de emissão (o que já foi pago + o que está em aberto). Caixa: o que entrou e saiu do banco no mês.
       <b>Importação</b> não tem título no ERP (o contêiner é pago direto do banco): entra pela data do pagamento nos dois regimes.
       O ERP não tem custo por produto, então este é o DRE da empresa, não por material.
-      <b>Pagamentos sem conta</b> ficam fora do resultado e aparecem na última linha: classificar no ERP melhora o DRE na origem.
+      <b>Classificação sugerida</b>: pagamento sem conta no ERP vai para a linha em que o mesmo fornecedor é classificado nas outras
+      vezes (80% ou mais do valor, com 3 lançamentos ou mais); no detalhe ele aparece como <span class="tag amar">sugerida</span>
+      e a chave <i>Só ERP</i> mostra o DRE sem ela. O que nem assim tem conta fica fora do resultado, na última linha; a planilha
+      do topo lista tudo para o financeiro corrigir no ERP. Lotes de baixa do caixa ("PG. - …", "REC. - …") repetem títulos já
+      pagos e não entram.
       Empréstimos, transferências entre contas e movimentos transitórios não são resultado e ficam de fora.
     </div>
   </div>
@@ -138,7 +146,7 @@
 <script>
 const MESES = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
 const anos = new Set(), meses = new Set();
-let ANOS = [], HOJE = new Date(), regime = 'competencia', modo = 'mensal', lista = [], DRE = null;
+let ANOS = [], HOJE = new Date(), regime = 'competencia', modo = 'mensal', lista = [], DRE = null, sug = '1';
 
 function chips() {
   document.getElementById('chipsAnos').innerHTML = ANOS.map(a =>
@@ -178,8 +186,12 @@ function setRegime(r) { regime = r; document.querySelectorAll('#segRegime button
 function setModo(m) { modo = m; document.querySelectorAll('#segModo button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
 document.querySelectorAll('#segRegime button').forEach(b => b.onclick = () => { setRegime(b.dataset.r); if (lista.length) carregar(true); });
 document.querySelectorAll('#segModo button').forEach(b => b.onclick = () => { setModo(b.dataset.m); if (DRE) renderTabela(); });
+document.querySelectorAll('#segSug button').forEach(b => b.onclick = () => {
+  sug = b.dataset.s; document.querySelectorAll('#segSug button').forEach(x => x.classList.toggle('on', x === b));
+  if (lista.length) carregar(true);
+});
 
-const qs = () => `meses=${lista.map(([a, m]) => `${a}-${String(m).padStart(2, '0')}`).join(',')}&regime=${regime}`;
+const qs = () => `meses=${lista.map(([a, m]) => `${a}-${String(m).padStart(2, '0')}`).join(',')}&regime=${regime}&sug=${sug}`;
 
 async function carregar(mesmaLista) {
   if (!mesmaLista) lista = selecionados();
@@ -195,8 +207,10 @@ async function carregar(mesmaLista) {
       : '<b>A empresa dá lucro?</b> Receita pela nota (mesma régua do Comercial) e despesa pela emissão do título.';
     const c = DRE.classificado || {};
     document.getElementById('ctxClass').innerHTML = c.pct_classificado == null ? '' :
-      `Pagamentos com conta gerencial: <b class="${c.pct_classificado < .9 ? 'amar' : 'pos'}">${FIN.pct(c.pct_classificado)}</b>` +
-      ` <span class="dim">(${FIN.curto(c.sem_conta)} sem conta)</span>`;
+      `Pagamentos com conta: <b>${FIN.pct(c.pct_classificado_erp)}</b> no ERP` +
+      (c.sugerido > 0 ? ` + <b class="amar">${FIN.pct(c.pct_classificado - c.pct_classificado_erp)}</b> sugerida` : '') +
+      ` · a classificar ${FIN.curto(c.sem_conta)}` +
+      ` · <a href="/financeiro/api/dre/sugestoes.csv?${qs()}" title="Pagamentos sem conta do período com a conta sugerida, para corrigir no ERP">planilha p/ corrigir no ERP ⬇</a>`;
     const parcial = lista.some(([a, mm]) => a === HOJE.getFullYear() && mm === HOJE.getMonth() + 1);
     document.getElementById('infoModo').textContent = `${lista.length} ${lista.length === 1 ? 'mês' : 'meses'} · ${regime === 'caixa' ? 'caixa' : 'competência'}` +
       (parcial ? ` · ${MESES[HOJE.getMonth()].toLowerCase()} parcial (até ${HOJE.getDate()}/${HOJE.getMonth() + 1})` : '');
@@ -346,8 +360,8 @@ async function carregarDetalhe() {
       <div class="det-row" id="dg-${g.key}" onclick="toggleGrupo('${g.key}')">
         <div class="nome">${FIN.esc(g.linha)}</div><div class="valor ${g.key === 'fin_rec' ? 'pos' : ''}">${FIN.brl(g.total)}</div></div>
       <div class="det-contas" id="dc-${g.key}">${g.contas.map((c, j) => `
-        <div class="conta-row" onclick="toggleLanc('${g.key}', ${c.cta}, 'l-${g.key}-${j}')">
-          <span class="cod">${FIN.esc(c.codigo || '—')}</span><span>${FIN.esc(c.nome)}</span>
+        <div class="conta-row" onclick="toggleLanc('${g.key}', ${c.cta}, 'l-${g.key}-${j}', ${c.sugerido ? 1 : 0})">
+          <span class="cod">${FIN.esc(c.codigo || '—')}</span><span>${FIN.esc(c.nome)}${c.sugerido ? ' <span class="tag amar" title="Pagamento sem conta no ERP; conta sugerida pelo histórico do fornecedor">sugerida</span>' : ''}</span>
           <span class="n">${FIN.num(c.n)} lanç.</span><span class="v">${FIN.brl(c.total)}</span>
           <span class="p">${FIN.pct(g.total ? c.total / g.total : null, 0)}</span></div>
         <div class="lanc" id="l-${g.key}-${j}"></div>`).join('')}</div>`).join('') || '<div class="status-box">Nada no período</div>';
@@ -364,12 +378,12 @@ function abrirDetalhe(k) {
   if (!r.classList.contains('aberto')) toggleGrupo(k);
   r.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
-async function toggleLanc(linha, cta, id) {
+async function toggleLanc(linha, cta, id, sugerido) {
   const el = document.getElementById(id);
   if (el.classList.toggle('aberto') === false || el.dataset.ok) return;
   el.innerHTML = '<div class="dim" style="padding:8px">Carregando…</div>';
   try {
-    const j = await FIN.api(`/financeiro/api/dre/lancamentos?${qs()}&linha=${linha}&cta=${cta}`);
+    const j = await FIN.api(`/financeiro/api/dre/lancamentos?${qs()}&linha=${linha}&cta=${cta}&sugerido=${sugerido ? 1 : 0}`);
     el.dataset.ok = '1';
     el.innerHTML = `<table class="t"><thead><tr><th>Data</th><th>Origem</th><th>Fornecedor / pessoa</th><th>Histórico</th><th class="n">Valor</th></tr></thead><tbody>` +
       j.itens.map(x => `<tr><td class="mono">${FIN.data(x.data)}</td><td>${x.origem}${x.mov === 'S' ? ' <span class="tag verde">entrada</span>' : ''}</td>

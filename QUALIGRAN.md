@@ -86,6 +86,11 @@ usuário (Admin), cartão no portal e menu lateral próprio. Só existe com `fin
   anterior, cascata, composição, Pareto, detalhamento linha → conta → lançamento). Competência ou caixa.
 - Regras em `financeiro/dados.py` (`REGRAS`, `classificar`): plano gerencial do ERP por prefixo; contêiner/invoice =
   importação (pelo caixa); conta de banco = conta sem código com nome de banco/caixa; sem conta fica fora do resultado.
+- **Classificação sugerida** (chave "ERP + sugerida" | "Só ERP"): pagamento sem conta ganha a linha do DRE em que o mesmo
+  fornecedor cai nas outras vezes (≥ 80% do valor, ≥ 3 lançamentos; ignora cheque devolvido/empréstimo). Marcada como
+  "sugerida" no detalhe; `/financeiro/api/dre/sugestoes.csv` lista tudo para o financeiro corrigir no ERP.
+- **Lotes de baixa do caixa não entram**: "PG. - …" / "REC. - …" sem contrapartida são o lado do banco de títulos já
+  baixados (conferido: batem com as baixas da mesma pessoa no mesmo dia). Somá-los contava o pagamento duas vezes.
 - Lê `redsis_faturas`, `redsis_faturbx`, `redsis_caixa`, `redsis_conta`, `redsis_cobranca` (o extrator grava).
 - O `joga-header.js` não aplica o modo sem custo nem os rótulos da rocha em `/financeiro` ("Custo" e "Fornecedor" lá
   são os termos certos).

@@ -2,7 +2,10 @@
 import os
 import re
 
-from flask import Blueprint, jsonify, request, send_from_directory
+import csv
+import io
+
+from flask import Blueprint, Response, jsonify, request, send_from_directory
 
 from . import dados
 
@@ -31,6 +34,11 @@ def _meses():
 
 def _regime():
     return 'caixa' if request.args.get('regime') == 'caixa' else 'competencia'
+
+
+def _sug():
+    """Classificação sugerida pelo histórico do fornecedor: ligada por padrão; ?sug=0 mostra só o ERP."""
+    return request.args.get('sug', '1') != '0'
 
 
 # ── páginas ──
@@ -89,7 +97,7 @@ def api_dre():
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     try:
-        r = dados.montar_dre(meses, _regime())
+        r = dados.montar_dre(meses, _regime(), _sug())
         r['atualizado'] = dados.ultima_carga()
         return jsonify(r)
     except Exception as e:                                   # noqa: BLE001
@@ -103,7 +111,7 @@ def api_dre_detalhamento():
     except ValueError as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     try:
-        return jsonify(dados.dre_detalhe(meses, _regime(), request.args.get('linha') or None))
+        return jsonify(dados.dre_detalhe(meses, _regime(), request.args.get('linha') or None, _sug()))
     except Exception as e:                                   # noqa: BLE001
         return _erro(e)
 
@@ -117,7 +125,8 @@ def api_dre_lancamentos():
     except (TypeError, ValueError) as e:
         return jsonify({'ok': False, 'error': str(e)}), 400
     try:
-        return jsonify(dados.dre_lancamentos(meses, _regime(), linha, cta))
+        return jsonify(dados.dre_lancamentos(meses, _regime(), linha, cta, sug=_sug(),
+                                              sugerido=request.args.get('sugerido') == '1'))
     except Exception as e:                                   # noqa: BLE001
         return _erro(e)
 
@@ -128,3 +137,23 @@ def api_dre_anos():
         return jsonify({'ok': True, 'anos': dados.anos_disponiveis(), 'hoje': dados.hoje().isoformat()})
     except Exception as e:                                   # noqa: BLE001
         return _erro(e)
+
+
+@bp.route('/api/dre/sugestoes.csv')
+def api_dre_sugestoes_csv():
+    """Planilha (Excel, ;) dos pagamentos sem conta do período com a conta sugerida: para corrigir no ERP."""
+    try:
+        meses = _meses()
+    except ValueError as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+    try:
+        linhas = dados.sugestoes_planilha(meses, _regime())
+    except Exception as e:                                   # noqa: BLE001
+        return _erro(e)
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=';')
+    w.writerow(['Data', 'Origem', 'Fornecedor / pessoa', 'Histórico', 'Valor', 'Código sugerido', 'Conta sugerida',
+                'Linha do DRE', 'Participação da linha no fornecedor', 'Lançamentos que embasam'])
+    w.writerows(linhas)
+    return Response('\ufeff' + buf.getvalue(), mimetype='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename=pagamentos_sem_conta.csv'})
