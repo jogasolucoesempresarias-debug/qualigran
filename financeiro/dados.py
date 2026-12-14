@@ -490,7 +490,72 @@ def anos_disponiveis():
         return [r[0] for r in cur.fetchall()]
 
 
-# ─────────────────────────── Posição (fluxo de caixa) ───────────────────────────
+# ─────────────────────────── Dias úteis (o banco não abre no fim de semana nem no feriado) ───────────────────────────
+def _pascoa(ano):
+    """Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher)."""
+    a, b, c = ano % 19, ano // 100, ano % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mes = (h + l - 7 * m + 114) // 31
+    return date(ano, mes, (h + l - 7 * m + 114) % 31 + 1)
+
+
+_FERIADOS = {}
+
+
+def feriados(ano):
+    """{data: nome} dos feriados bancários NACIONAIS do ano (os municipais ficam de fora: cada filial tem os seus)."""
+    if ano not in _FERIADOS:
+        p = _pascoa(ano)
+        f = {date(ano, 1, 1): 'Confraternização', date(ano, 4, 21): 'Tiradentes', date(ano, 5, 1): 'Dia do Trabalho',
+             date(ano, 9, 7): 'Independência', date(ano, 10, 12): 'N. Sra. Aparecida', date(ano, 11, 2): 'Finados',
+             date(ano, 11, 15): 'Proclamação da República', date(ano, 12, 25): 'Natal',
+             p - timedelta(days=48): 'Carnaval', p - timedelta(days=47): 'Carnaval', p - timedelta(days=2): 'Sexta-feira Santa',
+             p + timedelta(days=60): 'Corpus Christi'}
+        if ano >= 2024:
+            f[date(ano, 11, 20)] = 'Consciência Negra'
+        _FERIADOS[ano] = f
+    return _FERIADOS[ano]
+
+
+def dia_util(d):
+    """O dia em que o dinheiro de fato se move: vencimento em sábado, domingo ou feriado cai no dia útil seguinte."""
+    while d.weekday() >= 5 or d in feriados(d.year):
+        d += timedelta(days=1)
+    return d
+
+
+def _prazo_medio(cur, mov, fw, fa, h):
+    """(prazo médio emissão→pagamento, atraso médio, % pago em até 3 dias do vencimento, total pago) nos últimos
+    12 meses, ponderado por valor. mov 'S' = recebimento (PMR), 'E' = pagamento (PMP)."""
+    w = ['mov_fat = %s', 'dtpagto_fat::date BETWEEN %s AND %s', 'coalesce(vrpago_fat, 0) > 0',
+         "dtemiss_fat >= '2010-01-01'", "vencto_fat >= '2010-01-01'"] + list(fw)
+    cur.execute(f"""SELECT sum(vrpago_fat * least(greatest(dtpagto_fat::date - dtemiss_fat::date, 0), 720)),
+                           sum(vrpago_fat * least(greatest(dtpagto_fat::date - vencto_fat::date, 0), 720)),
+                           sum(vrpago_fat) FILTER (WHERE dtpagto_fat::date <= vencto_fat::date + 3),
+                           sum(vrpago_fat)
+                    FROM redsis_faturbx WHERE {' AND '.join(w)}""", [mov, h - timedelta(days=365), h] + list(fa))
+    s_prazo, s_atraso, em_dia, pago = (float(x or 0) for x in cur.fetchone())
+    if not pago:
+        return None, None, None, 0.0
+    return s_prazo / pago, s_atraso / pago, em_dia / pago, pago
+
+
+def _semanas_util(h, n=13):
+    """Início (segunda) das n semanas a partir da semana de hoje."""
+    s0 = _semana(h)
+    return [s0 + timedelta(weeks=i) for i in range(n)]
+
+
+# ─────────────────────────── Fluxo de caixa ───────────────────────────
+DIAS_FLUXO = 91        # 13 semanas, dia a dia
+
+
 def _semana(d):
     return d - timedelta(days=d.weekday())
 
@@ -533,7 +598,18 @@ def posicao(filial=None, pessoa=None):
                         WHERE origem = 'cx' AND mov = 'E' AND cta = ANY(%s) AND d_caixa >= %s AND d_caixa < %s{fwi}""",
                     [imp, ini3, date(h.year, h.month, 1)] + fai)
         imp_media = 0.0 if pessoa else float(cur.fetchone()[0] or 0) / 3
+        # ciclo financeiro: quantos dias o cliente leva para pagar × quantos dias a Qualigran leva para pagar
+        fwp = [x.strip().removeprefix('AND ').strip() for x in fw.split(' AND ') if x.strip()]
+        pmr = _prazo_medio(cur, 'S', [NAO_GRUPO] + fwp, fa, h)[0]
+        pmp = _prazo_medio(cur, 'E', [NAO_GRUPO] + fwp, fa, h)[0]
 
+    # dia a dia: cada título no dia útil em que o dinheiro se move
+    d0 = dia_util(h)
+    fim = h + timedelta(days=DIAS_FLUXO)
+    dias, d = {}, d0
+    while d <= fim:
+        dias[d] = {'data': d.isoformat(), 'entrada': 0.0, 'saida': 0.0, 'n_entrada': 0, 'n_saida': 0, 'movidos': 0}
+        d = dia_util(d + timedelta(days=1))
     sem0 = _semana(h)
     semanas = [{'ini': (sem0 + timedelta(weeks=i)).isoformat(), 'entrada': 0.0, 'saida': 0.0} for i in range(13)]
     atrasado = {'entrada': 0.0, 'saida': 0.0}
@@ -558,6 +634,13 @@ def posicao(filial=None, pessoa=None):
             continue
         if (venc - h).days <= 30:
             tot['entra_30' if mov == 'S' else 'sai_30'] += v
+        du = dia_util(venc)
+        if du in dias:
+            dd = dias[du]
+            dd[lado] += v
+            dd['n_' + lado] += 1
+            if du != venc:
+                dd['movidos'] += 1
         i = (venc - sem0).days // 7
         if 0 <= i < 13:
             semanas[i][lado] += v
@@ -572,8 +655,28 @@ def posicao(filial=None, pessoa=None):
             m += 12; a -= 1
         r = real.get(date(a, m, 1), {'recebido': 0.0, 'pago': 0.0})
         meses_real.append({'mes': f'{MESES_ABREV[m - 1]}/{str(a)[2:]}', 'parcial': i == 0, **r})
+    fer = {**feriados(h.year), **feriados(fim.year)}
     return {'ok': True, 'hoje': h.isoformat(), 'totais': tot, 'semanas': semanas, 'atrasado': atrasado,
-            'agenda': agenda, 'realizado': meses_real, 'importacao_media_mes': imp_media}
+            'agenda': agenda, 'realizado': meses_real, 'importacao_media_mes': imp_media,
+            'dias': list(dias.values()), 'pmr': pmr, 'pmp': pmp,
+            'feriados': [{'data': k.isoformat(), 'nome': v} for k, v in sorted(fer.items()) if h <= k <= fim]}
+
+
+def titulos_dia(dia, filial=None, pessoa=None):
+    """Títulos que se movem num dia útil do fluxo (inclui os que vencem no fim de semana/feriado anterior)."""
+    h = hoje()
+    fw, fa = _filtros(filial, pessoa)
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT mov_fat, vencto_fat::date, saldo_fat, nom_pess, coalesce(nullif(trim(hist_fat), ''), nom_cta, ''),
+                               num_fat, coalesce(nullif(trim(nomvend_pess), ''), '')
+                        FROM redsis_faturas WHERE coalesce(saldo_fat, 0) > 0 AND mov_fat IN ('S', 'E') AND {NAO_GRUPO}
+                          AND vencto_fat::date BETWEEN %s AND %s{fw}""", [max(h, dia - timedelta(days=7)), dia] + fa)
+        out = [{'tipo': 'receber' if m == 'S' else 'pagar', 'venc': v.isoformat(), 'valor': float(s or 0),
+                'pessoa': (p or '').strip(), 'hist': (hi or '').strip(), 'num': n, 'vendedor': vd.strip()}
+               for m, v, s, p, hi, n, vd in cur.fetchall() if dia_util(v) == dia]
+    out.sort(key=lambda x: (x['tipo'] != 'receber', -x['valor']))
+    return out
 
 
 def vencidos(mov, limite=30, filial=None, pessoa=None):
@@ -619,7 +722,19 @@ def _filtros_receber(filial, vendedor, cliente, cobranca):
     return w, a
 
 
+FAIXAS_VENCER = [('7', 'Até 7 dias', 0, 7), ('30', '8–30 dias', 8, 30), ('60', '31–60', 31, 60), ('90', '61–90', 61, 90),
+                 ('90+', 'Mais de 90', 91, None)]
+
+
+def _faixa_vencer(dias):
+    for k, _, lo, hi in FAIXAS_VENCER:
+        if dias >= lo and (hi is None or dias <= hi):
+            return k
+    return '90+'
+
+
 def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
+    """Contas a receber (a vencer) e inadimplência (vencido): as duas telas leem daqui — o mesmo título, o mesmo total."""
     h = hoje()
     fw, fa = _filtros_receber(filial, vendedor, cliente, cobranca)
     w, args = ["mov_fat = 'S'", "coalesce(saldo_fat, 0) > 0"] + fw, list(fa)
@@ -631,15 +746,18 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
                         FROM redsis_faturas WHERE {' AND '.join(w)}""", args)
         tit = cur.fetchall()
         # desempenho de recebimento nos últimos 12 meses (o que de fato foi pago)
-        wb, ab = ["mov_fat = 'S'", 'dtpagto_fat::date BETWEEN %s AND %s', 'coalesce(vrpago_fat, 0) > 0',
-                  "dtemiss_fat >= '2010-01-01'", "vencto_fat >= '2010-01-01'"], [h - timedelta(days=365), h]
-        wb += fw; ab += fa
-        cur.execute(f"""SELECT sum(vrpago_fat * least(greatest(dtpagto_fat::date - dtemiss_fat::date, 0), 720)),
-                               sum(vrpago_fat * least(greatest(dtpagto_fat::date - vencto_fat::date, 0), 720)),
-                               sum(vrpago_fat) FILTER (WHERE dtpagto_fat::date <= vencto_fat::date + 3),
-                               sum(vrpago_fat)
-                        FROM redsis_faturbx WHERE {' AND '.join(wb)}""", ab)
-        s_prazo, s_atraso, em_dia, pago = (float(x or 0) for x in cur.fetchone())
+        pmr, atraso_medio, pct_em_dia, pago = _prazo_medio(cur, 'S', fw, fa, h)
+        # venda 12 meses por vendedor (Comercial): base do "% do que vendeu está vencido"
+        wv, av = ["codoper = 'S'", 'dtsaida > %s'], [h - timedelta(days=365)]
+        if filial:
+            wv.append('filial = %s'); av.append(int(filial))
+        if vendedor:
+            wv.append('codusur = %s'); av.append(int(vendedor))
+        if cliente:
+            wv.append('codcli = %s'); av.append(int(cliente))
+        cur.execute(f"""SELECT codusur, sum(vlvenda - icmsretido - vlfecp) FROM faturamento_vendas
+                        WHERE {' AND '.join(wv)} GROUP BY 1""", av)
+        venda_vend = {a: float(b or 0) for a, b in cur.fetchall()}
         # última compra (Comercial) e telefone de cada devedor
         cods = sorted({t[0] for t in tit if t[0]})
         ult, fone = {}, {}
@@ -659,10 +777,14 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
         credito = {a: float(b or 0) for a, b in cur.fetchall()}
 
     faixas = {k: {'key': k, 'rotulo': r, 'valor': 0.0, 'n': 0} for k, r, _, _ in FAIXAS}
-    dev = {}
+    fx_vencer = {k: {'key': k, 'rotulo': r, 'valor': 0.0, 'n': 0} for k, r, _, _ in FAIXAS_VENCER}
+    semanas = _semanas_util(h)
+    sem_vencer = [{'ini': s.isoformat(), 'valor': 0.0} for s in semanas]
+    dev, cli_vencer = {}, {}
+    rank = {}
     por = {'vendedor': defaultdict(lambda: [0.0, 0.0]), 'filial': defaultdict(lambda: [0.0, 0.0]),
            'cobranca': defaultdict(lambda: [0.0, 0.0])}
-    total = venc = venc30 = 0.0
+    total = venc = venc30 = a_vencer = a_vencer_7 = a_vencer_30 = 0.0
     for cod, nome, vct, saldo, cv, nv, est, cob in tit:
         v = float(saldo or 0)
         dias = (h - vct).days if vct else 9999
@@ -674,8 +796,36 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
             por[dim][chave][0] += v
             if venceu:
                 por[dim][chave][1] += v
+        r = rank.setdefault(cv, {'cod': cv, 'nome': nv, 'aberto': 0.0, 'a_vencer': 0.0, 'vencido': 0.0, 'v31_180': 0.0,
+                                 'perda': 0.0, 'devedores': set()})
+        r['aberto'] += v
         if not venceu:
+            a_vencer += v
+            r['a_vencer'] += v
+            ate = -dias
+            if ate <= 7:
+                a_vencer_7 += v
+            if ate <= 30:
+                a_vencer_30 += v
+            fv = fx_vencer[_faixa_vencer(ate)]
+            fv['valor'] += v; fv['n'] += 1
+            i = (dia_util(vct) - semanas[0]).days // 7
+            if 0 <= i < len(sem_vencer):
+                sem_vencer[i]['valor'] += v
+            cv_ = cli_vencer.setdefault(cod, {'cod': cod, 'cliente': nome or '', 'vendedor': nv, 'a_vencer': 0.0, 'n': 0,
+                                              'prox_venc': None, 'prox_valor': 0.0, 'cobrancas': set()})
+            cv_['a_vencer'] += v; cv_['n'] += 1; cv_['cobrancas'].add(cob)
+            if cv_['prox_venc'] is None or vct < cv_['prox_venc']:
+                cv_['prox_venc'], cv_['prox_valor'] = vct, v
+            elif vct == cv_['prox_venc']:
+                cv_['prox_valor'] += v
             continue
+        r['vencido'] += v
+        r['devedores'].add(cod)
+        if 31 <= dias <= 180:
+            r['v31_180'] += v
+        elif dias > 180:
+            r['perda'] += v
         venc += v
         if dias > 30:
             venc30 += v
@@ -694,17 +844,37 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
         d['comprando'] = bool(u and (h - u).days <= 90)
         d['fone'] = fone.get(d['cod'])
         d['credito'] = credito.get(d['cod'], 0.0)
-    quebras = {dim: sorted([{'nome': k, 'aberto': a, 'vencido': b, 'pct': (b / a) if a else 0} for k, (a, b) in m.items()],
-                           key=lambda x: -x['vencido'])
+    quebras = {dim: sorted([{'nome': k, 'aberto': a, 'vencido': b, 'a_vencer': a - b, 'pct': (b / a) if a else 0}
+                            for k, (a, b) in m.items()], key=lambda x: -x['vencido'])
                for dim, m in por.items()}
+    # ranking de inadimplência por vendedor: quanto do que ele VENDEU em 12 meses está vencido (base para limite
+    # de crédito e para comissão sobre o recebido). Vendedor só com título a vencer fica fora.
+    vendedores = []
+    for r in rank.values():
+        vd = venda_vend.get(r['cod'], 0.0)
+        r.update({'devedores': len(r['devedores']), 'venda_12m': vd,
+                  'pct_venda': (r['vencido'] / vd) if vd > 0 else None})
+        if r['vencido'] > 0:
+            vendedores.append(r)
+    vendedores.sort(key=lambda x: -x['vencido'])
+    for cv_ in cli_vencer.values():
+        cv_['prox_venc'] = cv_['prox_venc'].isoformat() if cv_['prox_venc'] else None
+        cv_['cobrancas'] = ', '.join(sorted(cv_['cobrancas']))
+        cv_['vencido'] = dev[cv_['cod']]['vencido'] if cv_['cod'] in dev else 0.0
+        cv_['fone'] = fone.get(cv_['cod'])
+    clientes_vencer = sorted(cli_vencer.values(), key=lambda x: -x['a_vencer'])
+    top5 = sum(x['a_vencer'] for x in clientes_vencer[:5])
     extrato = titulos_cliente(cliente, h) if cliente else None
     return {'ok': True, 'hoje': h.isoformat(), 'extrato': extrato,
+            'a_vencer': {'faixas': list(fx_vencer.values()), 'semanas': sem_vencer, 'clientes': clientes_vencer[:300]},
+            'vendedores': vendedores,
             'kpis': {'carteira': total, 'vencido': venc, 'vencido_30': venc30,
+                     'a_vencer': a_vencer, 'a_vencer_7': a_vencer_7, 'a_vencer_30': a_vencer_30,
+                     'clientes_a_vencer': len(clientes_vencer), 'concentracao_top5': (top5 / a_vencer) if a_vencer else None,
                      # inadimplência "viva" (31–180 dias); o que passou de 180 é provável perda e vai à parte,
                      # senão título de 10 anos atrás infla o índice e esconde a piora recente
                      'inadimplencia': (v31_180 / total) if total else None, 'vencido_31_180': v31_180, 'perda': perda,
-                     'pmr': (s_prazo / pago) if pago else None, 'atraso_medio': (s_atraso / pago) if pago else None,
-                     'pct_em_dia': (em_dia / pago) if pago else None, 'recebido_12m': pago,
+                     'pmr': pmr, 'atraso_medio': atraso_medio, 'pct_em_dia': pct_em_dia, 'recebido_12m': pago,
                      'devedores': len(devedores),
                      'comprando_devendo': sum(1 for d in devedores if d['comprando']),
                      'comprando_devendo_valor': sum(d['vencido'] for d in devedores if d['comprando']),
@@ -713,25 +883,102 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
             'faixas': list(faixas.values()), 'devedores': devedores[:300], 'quebras': quebras}
 
 
-def titulos_cliente(cliente, h=None):
-    """Extrato de um cliente: títulos a receber em aberto (inclui crédito) e os últimos recebimentos."""
+def titulos_cliente(cliente, h=None, mov='S'):
+    """Extrato de uma pessoa: títulos em aberto (inclui crédito) e os últimos pagamentos. mov 'S' = cliente
+    (a receber), 'E' = fornecedor (a pagar)."""
     h = h or hoje()
     with _conn() as c:
         cur = c.cursor()
         cur.execute("""SELECT num_fat, dtemiss_fat::date, vencto_fat::date, total_fat, saldo_fat,
-                              coalesce(nullif(trim(cobr_fat), ''), '—'), coalesce(nullif(trim(nomvend_pess), ''), '')
-                       FROM redsis_faturas WHERE mov_fat = 'S' AND cod_pess = %s AND coalesce(saldo_fat, 0) <> 0
-                       ORDER BY vencto_fat""", (int(cliente),))
+                              coalesce(nullif(trim(cobr_fat), ''), '—'),
+                              CASE WHEN %s = 'S' THEN coalesce(nullif(trim(nomvend_pess), ''), '')
+                                   ELSE coalesce(nullif(trim(hist_fat), ''), nom_cta, '') END
+                       FROM redsis_faturas WHERE mov_fat = %s AND cod_pess = %s AND coalesce(saldo_fat, 0) <> 0
+                       ORDER BY vencto_fat""", (mov, mov, int(cliente)))
         abertos = [{'num': n, 'emissao': e.isoformat() if e else None, 'venc': v.isoformat() if v else None,
-                    'total': float(t or 0), 'saldo': float(sd or 0), 'cobranca': cb, 'vendedor': vd,
+                    'total': float(t or 0), 'saldo': float(sd or 0), 'cobranca': cb, 'vendedor': (vd or '').strip(),
                     'dias': (h - v).days if v else None} for n, e, v, t, sd, cb, vd in cur.fetchall()]
         cur.execute("""SELECT num_fat, vencto_fat::date, dtpagto_fat::date, vrpago_fat, coalesce(nomcx_cta, '')
-                       FROM redsis_faturbx WHERE mov_fat = 'S' AND cod_pess = %s AND dtpagto_fat <= now() + interval '1 day'
-                       ORDER BY dtpagto_fat DESC LIMIT 15""", (int(cliente),))
+                       FROM redsis_faturbx WHERE mov_fat = %s AND cod_pess = %s AND dtpagto_fat <= now() + interval '1 day'
+                       ORDER BY dtpagto_fat DESC LIMIT 15""", (mov, int(cliente)))
         pagos = [{'num': n, 'venc': v.isoformat() if v else None, 'pagto': pg.isoformat() if pg else None,
                   'valor': float(vl or 0), 'conta': ct.strip(), 'atraso': (pg - v).days if (pg and v) else None}
                  for n, v, pg, vl, ct in cur.fetchall()]
     return {'abertos': abertos, 'pagos': pagos}
+
+
+# ─────────────────────────── Contas a pagar ───────────────────────────
+def pagar(filial=None, fornecedor=None):
+    """Contas a pagar: o que vence e quando, para quem, em que despesa; vencidos; prazo médio de pagamento."""
+    h = hoje()
+    fw, fa = _filtros(filial, fornecedor)
+    with _conn() as c:
+        cur = c.cursor()
+        cur.execute(f"""SELECT cod_pess, coalesce(trim(nom_pess), ''), vencto_fat::date, saldo_fat, coalesce(cod_cta, 0),
+                               coalesce(nullif(trim(hist_fat), ''), nom_cta, ''), num_fat
+                        FROM redsis_faturas WHERE mov_fat = 'E' AND coalesce(saldo_fat, 0) > 0 AND {NAO_GRUPO}{fw}""", fa)
+        tit = cur.fetchall()
+        fwp = [x.strip() for x in fw.split(' AND ') if x.strip()]
+        pmp, atraso_medio, pct_em_dia, pago = _prazo_medio(cur, 'E', [NAO_GRUPO] + fwp, fa, h)
+        contas, _ = _contas(cur)
+    faixas = {k: {'key': k, 'rotulo': r, 'valor': 0.0, 'n': 0} for k, r, _, _ in FAIXAS}
+    semanas = _semanas_util(h)
+    sem = [{'ini': s.isoformat(), 'valor': 0.0} for s in semanas]
+    forn, linhas, cats = {}, defaultdict(lambda: [0.0, 0.0]), defaultdict(lambda: [0.0, 0.0, ''])
+    total = venc = a7 = a30 = 0.0
+    vencidos_l = []
+    for cod, nome, vct, saldo, cta, hist, num in tit:
+        v = float(saldo or 0)
+        dias = (h - vct).days if vct else 9999
+        faixas[_faixa(dias)]['valor'] += v; faixas[_faixa(dias)]['n'] += 1
+        total += v
+        k, ncta, ln = contas.get(cta, ('', '', 'sem_conta')) if cta else ('', '', 'sem_conta')
+        rot = {'fora': 'Fora do DRE (empréstimo, transferência)', 'receita_venda': 'Devolução / acerto de venda',
+               'sem_conta': 'Sem conta no ERP'}.get(ln) or ROTULO.get(ln) or 'Sem conta no ERP'
+        rot = rot.replace('(−) ', '')
+        venceu = dias > 0
+        linhas[rot][1 if venceu else 0] += v
+        cn = f'{k} {ncta}'.strip() or 'Sem conta no ERP'
+        cats[cn][1 if venceu else 0] += v
+        cats[cn][2] = rot
+        f = forn.setdefault(cod, {'cod': cod, 'fornecedor': nome, 'a_vencer': 0.0, 'vencido': 0.0, 'n': 0,
+                                  'prox_venc': None, 'maior_atraso': 0, '_desp': defaultdict(float)})
+        f['n'] += 1
+        f['_desp'][rot] += v
+        if venceu:
+            venc += v
+            f['vencido'] += v; f['maior_atraso'] = max(f['maior_atraso'], dias)
+            vencidos_l.append({'pessoa': nome, 'num': num, 'venc': vct.isoformat() if vct else None, 'dias': dias,
+                               'valor': v, 'hist': (hist or '').strip()})
+            continue
+        f['a_vencer'] += v
+        if f['prox_venc'] is None or vct < f['prox_venc']:
+            f['prox_venc'] = vct
+        if -dias <= 7:
+            a7 += v
+        if -dias <= 30:
+            a30 += v
+        i = (dia_util(vct) - semanas[0]).days // 7
+        if 0 <= i < len(sem):
+            sem[i]['valor'] += v
+    for f in forn.values():
+        f['prox_venc'] = f['prox_venc'].isoformat() if f['prox_venc'] else None
+        desp = f.pop('_desp')                       # a despesa principal do fornecedor (maior valor em aberto)
+        f['despesa'] = max(desp, key=desp.get) if desp else ''
+    fornecedores = sorted(forn.values(), key=lambda x: -(x['a_vencer'] + x['vencido']))
+    vencidos_l.sort(key=lambda x: -x['valor'])
+    extrato = titulos_cliente(fornecedor, h, mov='E') if fornecedor else None
+    return {'ok': True, 'hoje': h.isoformat(), 'extrato': extrato,
+            'kpis': {'total': total, 'vencido': venc, 'a_vencer': total - venc, 'a_vencer_7': a7, 'a_vencer_30': a30,
+                     'pmp': pmp, 'atraso_medio': atraso_medio, 'pct_em_dia': pct_em_dia, 'pago_12m': pago,
+                     'fornecedores': len(fornecedores),
+                     'fornecedores_vencido': sum(1 for f in fornecedores if f['vencido'] > 0)},
+            'faixas': list(faixas.values()), 'semanas': sem, 'fornecedores': fornecedores[:300],
+            'linhas': sorted([{'nome': k, 'a_vencer': a, 'vencido': b} for k, (a, b) in linhas.items()],
+                             key=lambda x: -(x['a_vencer'] + x['vencido'])),
+            'contas': sorted([{'nome': k, 'a_vencer': a, 'vencido': b, 'linha': ln} for k, (a, b, ln) in cats.items()],
+                             key=lambda x: -(x['a_vencer'] + x['vencido']))[:60],
+            'vencidos': vencidos_l[:50]}
 
 
 def opcoes():

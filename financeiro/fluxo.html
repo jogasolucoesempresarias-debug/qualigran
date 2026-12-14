@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Fluxo de caixa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<link rel="stylesheet" href="/static/financeiro.css">
+<script src="/static/financeiro.js"></script>
+<style>
+  .ctrl { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin: 6px 0 10px; font-size: .78rem; color: var(--text-dim); }
+  .ctrl input.saldo { width: 150px; padding: 6px 8px; background: var(--surface2); border: 1px solid var(--border); border-radius: 7px; color: var(--text);
+    font-family: 'JetBrains Mono', monospace; font-size: .8rem; text-align: right; }
+  .ctrl label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .ctrl .dir { margin-left: auto; }
+  #tFluxo td.n.neg, #tFluxo td.n .neg { color: var(--red); }
+  #tFluxo tr.dia { cursor: pointer; }
+  #tFluxo tr.dia.aberto { background: rgba(var(--accent-rgb), .07); }
+  #tFluxo tr.ini td { font-weight: 600; background: var(--surface2); }
+  #tFluxo tr.fer td { font-size: .7rem; color: var(--text-dim); padding: 3px 9px; background: transparent; }
+  #tFluxo tr.semana-fim td { border-bottom: 2px solid var(--border); }
+  #tFluxo tr.fora td { font-size: .76rem; color: var(--text-dim); background: var(--surface2); }
+  #tFluxo td.saldo { font-weight: 700; }
+  #tFluxo tr.det > td { padding: 4px 9px 12px 28px; background: rgba(var(--accent-rgb), .03); }
+  #tFluxo tr.det table { width: 100%; border-collapse: collapse; font-size: .74rem; }
+  #tFluxo tr.det table td { padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  .sem { font-size: .66rem; color: var(--text-dim); }
+  .canvas.mini { height: 170px; }
+</style>
+</head>
+<body data-page="fin-fluxo">
+<div class="pagina">
+  <div class="top-bar" data-joga-header data-titulo="Fluxo de caixa"></div>
+  <script src="/static/joga-header.js"></script>
+  <div class="contexto"><span><b>Vou ter caixa?</b> Dia a dia, o que entra e sai pelos títulos em aberto e com quanto o caixa fecha cada dia.</span>
+    <span id="ctxHoje" class="mono"></span></div>
+
+  <div class="filtros">
+    <div><label>Filial</label><select id="fFilial"><option value="">Todas</option></select></div>
+    <div><label>Cliente ou fornecedor</label><input type="search" id="fPessoa" placeholder="Digite o nome…" autocomplete="off"></div>
+    <button class="btn limpar" id="btnLimpar" type="button">Limpar filtros</button>
+  </div>
+
+  <div id="loader" class="loader"><img src="/static/joga-loader.svg" width="64" height="64" alt="">Carregando o fluxo…</div>
+  <div id="app" class="hidden">
+    <div class="kpis" id="kpis"></div>
+    <div class="grade">
+      <div class="card c12">
+        <h3>Fluxo de caixa · próximas 13 semanas</h3>
+        <div class="ctrl">
+          <span>Saldo em conta hoje</span><input class="saldo" id="saldoIni" inputmode="decimal" placeholder="informe o saldo">
+          <div class="seg" id="segVis"><button data-v="dia" class="on">Dia a dia</button><button data-v="semana">Por semana</button></div>
+          <label class="chk" id="chkImpBox"><input type="checkbox" id="chkImp"> <span id="chkImpTxt">Incluir importação prevista</span></label>
+          <button class="btn dir" id="btnExcel" type="button">⬇ Excel</button>
+        </div>
+        <div class="leitura" id="leFluxo"></div>
+        <div class="canvas mini"><canvas id="gSaldo"></canvas></div>
+        <div class="tab-wrap" id="tFluxo" style="max-height:640px;margin-top:10px"></div>
+        <div class="nota" id="notaFluxo"></div>
+      </div>
+      <div class="card c12">
+        <h3>Realizado · recebido × pago por mês</h3>
+        <div class="leitura" id="leReal"></div>
+        <div class="canvas"><canvas id="gReal"></canvas></div>
+        <div class="nota">O que passou pelo banco: títulos baixados por conta de banco e lançamentos de caixa sem título (importação,
+          despesa direta). Não contam: transferência entre contas, baixa por compensação (crédito do cliente, permuta) e títulos entre
+          empresas do grupo. O mês atual está parcial.</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+let P = null, VIS = 'dia', PESSOA = '';
+const abertos = new Set();
+const CH_SALDO = 'fin:saldo_inicial', CH_IMP = 'fin:fluxo_importacao';
+const ler = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
+const gravar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* modo privado */ } };
+const lerSaldo = () => parseFloat(ler(CH_SALDO, '0')) || 0;
+const DU_MES = 21;                                   // dias úteis num mês, para espalhar a importação média
+const SEMANA = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const nomeDia = iso => { const d = new Date(iso + 'T12:00:00'); return `${SEMANA[d.getDay()]} ${FIN.dataCurta(iso)}`; };
+const segunda = iso => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+
+function kpis() {
+  const t = P.totais, k = (cls, l, v, d) => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const saldo30 = t.entra_30 - t.sai_30;
+  const ciclo = (P.pmr != null && P.pmp != null) ? P.pmr - P.pmp : null;
+  document.getElementById('kpis').innerHTML =
+    k('verde', 'A receber', FIN.curto(t.receber), `vencido ${FIN.curto(t.receber_vencido)} (${FIN.pct(t.receber ? t.receber_vencido / t.receber : null)})`) +
+    k('verm', 'A pagar', FIN.curto(t.pagar), `vencido ${FIN.curto(t.pagar_vencido)}`) +
+    k(saldo30 < 0 ? 'verm' : 'verde', 'Próximos 30 dias', FIN.curto(saldo30), `entra ${FIN.curto(t.entra_30)} · sai ${FIN.curto(t.sai_30)}`) +
+    k(ciclo > 15 ? 'amar' : '', 'Ciclo financeiro', ciclo == null ? '—' : `${FIN.num(ciclo)} dias`,
+      ciclo == null ? 'sem pagamentos suficientes em 12 meses'
+        : `recebe em ${FIN.num(P.pmr)} dias e paga em ${FIN.num(P.pmp)} — ${ciclo > 0 ? 'o caixa financia o cliente nesse intervalo' : 'o fornecedor financia a operação'}`) +
+    (PESSOA ? '' : k('', 'Importação / mês', FIN.curto(P.importacao_media_mes), 'média paga nos 3 últimos meses — sem título; ligue "Incluir importação prevista"'));
+}
+
+// linhas da tabela (dia ou semana) com o saldo de fechamento acumulado
+function linhas() {
+  const s0 = lerSaldo(), imp = document.getElementById('chkImp').checked && !PESSOA ? P.importacao_media_mes / DU_MES : 0;
+  let base = P.dias.map(d => ({ chave: d.data, rot: nomeDia(d.data), entrada: d.entrada, saida: d.saida, imp, n: d.n_entrada + d.n_saida,
+                                movidos: d.movidos, semana: segunda(d.data) }));
+  if (VIS === 'semana') {
+    const m = new Map();
+    base.forEach(d => {
+      const w = m.get(d.semana) || { chave: d.semana, rot: 'semana de ' + FIN.dataCurta(d.semana), entrada: 0, saida: 0, imp: 0, n: 0, movidos: 0, semana: d.semana };
+      w.entrada += d.entrada; w.saida += d.saida; w.imp += d.imp; w.n += d.n; m.set(d.semana, w);
+    });
+    base = [...m.values()];
+  }
+  let ac = s0;
+  base.forEach(d => { d.res = d.entrada - d.saida - d.imp; ac += d.res; d.saldo = ac; });
+  return base;
+}
+
+function fluxo() {
+  const L = linhas(), s0 = lerSaldo(), comImp = document.getElementById('chkImp').checked && !PESSOA;
+  // gráfico pequeno: o saldo de fechamento
+  FIN.grafico('gSaldo', { type: 'line', data: { labels: L.map(x => x.rot), datasets: [
+    { label: s0 ? 'Saldo de fechamento' : 'Acumulado (sem saldo inicial)', data: L.map(x => x.saldo), borderColor: '#38bdf8',
+      backgroundColor: 'rgba(56,189,248,.12)', fill: true, tension: .25, pointRadius: VIS === 'dia' ? 0 : 3,
+      segment: { borderColor: c => c.p1.parsed.y < 0 ? '#f87171' : '#38bdf8' } }] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${FIN.brl(c.raw)}` } } },
+      scales: { x: { ticks: { maxTicksLimit: 14 } }, y: { ticks: { callback: v => FIN.curto(v) } } } } });
+
+  // leitura
+  const neg = L.find(x => x.saldo < 0), min = L.reduce((m, x) => (x.saldo < m.saldo ? x : m), L[0] || { saldo: 0 });
+  const tE = L.reduce((a, x) => a + x.entrada, 0), tS = L.reduce((a, x) => a + x.saida + x.imp, 0);
+  let txt;
+  if (!s0) txt = `Informe o <b>saldo em conta hoje</b> para ver o saldo de fechamento de cada dia (fica salvo neste navegador). Sem ele, a última coluna é só o acumulado: entram <b>${FIN.curto(tE)}</b> e saem <b>${FIN.curto(tS)}</b>.`;
+  else if (neg) txt = `O caixa fica <b class="neg">negativo em ${neg.rot}</b> (${FIN.curto(neg.saldo)}). Menor saldo do período: <b>${FIN.curto(min.saldo)}</b> em ${min.rot}.`;
+  else txt = `O caixa fecha o período em <b>${FIN.curto(L[L.length - 1].saldo)}</b>; o menor saldo é <b>${FIN.curto(min.saldo)}</b> em ${min.rot}.`;
+  if (!comImp && !PESSOA && P.importacao_media_mes > 0) txt += ` <span class="dim">Sem a importação (~${FIN.curto(P.importacao_media_mes)}/mês), o saldo está otimista.</span>`;
+  document.getElementById('leFluxo').innerHTML = txt;
+
+  // tabela
+  const fer = Object.fromEntries((P.feriados || []).map(f => [f.data, f.nome]));
+  const ferIdx = (P.feriados || []).map(f => f.data);
+  let html = `<table class="t"><thead><tr><th>${VIS === 'dia' ? 'Dia' : 'Semana'}</th><th class="n">Entradas</th><th class="n">Saídas</th>
+    ${comImp ? '<th class="n" title="Média mensal da importação espalhada pelos dias úteis">Importação (estim.)</th>' : ''}
+    <th class="n">Resultado</th><th class="n">${s0 ? 'Saldo de fechamento' : 'Acumulado'}</th></tr></thead><tbody>
+    <tr class="ini"><td>Saldo em conta hoje</td><td></td><td></td>${comImp ? '<td></td>' : ''}<td></td>
+      <td class="n saldo">${s0 ? FIN.brl(s0) : '<span class="dim">não informado</span>'}</td></tr>`;
+  let ultimo = null;
+  L.forEach((d, i) => {
+    if (VIS === 'dia') {      // feriados entre o dia anterior e este
+      ferIdx.filter(f => (ultimo == null || f > ultimo) && f < d.chave).forEach(f => {
+        html += `<tr class="fer"><td colspan="${comImp ? 6 : 5}">${nomeDia(f)} · ${FIN.esc(fer[f])} — banco fechado; o que vence hoje entra no próximo dia útil</td></tr>`;
+      });
+    }
+    const fimSem = VIS === 'dia' && (i === L.length - 1 || L[i + 1].semana !== d.semana);
+    html += `<tr class="${VIS === 'dia' ? 'dia' : ''}${fimSem ? ' semana-fim' : ''}${abertos.has(d.chave) ? ' aberto' : ''}" data-dia="${d.chave}">
+      <td>${VIS === 'dia' ? (abertos.has(d.chave) ? '▾ ' : '▸ ') : ''}${d.rot}
+        ${d.movidos ? `<span class="sem" title="Títulos que vencem no fim de semana/feriado e entram neste dia útil">· inclui ${d.movidos} do fim de semana/feriado</span>` : ''}</td>
+      <td class="n ${d.entrada ? 'pos' : 'dim'}">${d.entrada ? FIN.brl(d.entrada) : '—'}</td>
+      <td class="n ${d.saida ? 'neg' : 'dim'}">${d.saida ? FIN.brl(d.saida) : '—'}</td>
+      ${comImp ? `<td class="n dim">${FIN.brl(d.imp)}</td>` : ''}
+      <td class="n ${d.res < 0 ? 'neg' : ''}">${FIN.brl(d.res)}</td>
+      <td class="n saldo ${d.saldo < 0 ? 'neg' : ''}">${FIN.brl(d.saldo)}</td></tr>`;
+    if (VIS === 'dia' && abertos.has(d.chave)) html += `<tr class="det" data-det="${d.chave}"><td colspan="${comImp ? 6 : 5}"><span class="dim">Carregando…</span></td></tr>`;
+    ultimo = d.chave;
+  });
+  html += `<tr class="fora"><td colspan="${comImp ? 6 : 5}">Fora da conta (já vencidos, sem data para entrar/sair):
+    a receber <b>${FIN.brl(P.atrasado.entrada)}</b> · a pagar <b>${FIN.brl(P.atrasado.saida)}</b> —
+    ver <a href="/financeiro/inadimplencia" style="color:var(--accent)">Inadimplência</a> e <a href="/financeiro/pagar" style="color:var(--accent)">Contas a pagar</a></td></tr>`;
+  document.getElementById('tFluxo').innerHTML = html + '</tbody></table>';
+  document.querySelectorAll('#tFluxo tr.dia').forEach(tr => tr.onclick = () => {
+    const d = tr.dataset.dia;
+    if (abertos.has(d)) abertos.delete(d); else abertos.add(d);
+    fluxo();
+  });
+  abertos.forEach(detalhe);
+  document.getElementById('notaFluxo').innerHTML =
+    `Pela data de vencimento dos títulos em aberto, no dia útil em que o dinheiro se move: vencimento em sábado, domingo ou feriado
+     nacional entra no dia útil seguinte (feriado municipal não está na conta). Clique no dia para ver os títulos.
+     <b>Só entra o que já tem título:</b> venda e compra que ainda não aconteceram não estão aqui — as semanas mais distantes
+     mostram menos saída e menos entrada do que vai haver.
+     ${PESSOA ? '' : `A importação (~${FIN.curto(P.importacao_media_mes)}/mês) é paga direto do banco, sem título: ligue "Incluir importação prevista" para
+     descontar a média dos últimos 3 meses espalhada nos dias úteis — o que estiver programado de verdade vale mais do que a média.`}`;
+}
+
+const cacheDia = {};
+async function detalhe(dia) {
+  const tr = document.querySelector(`#tFluxo tr.det[data-det="${dia}"] td`);
+  if (!tr) return;
+  const q = new URLSearchParams({ data: dia, filial: document.getElementById('fFilial').value, pessoa: PESSOA }).toString();
+  try {
+    const l = cacheDia[q] || (cacheDia[q] = (await FIN.api('/financeiro/api/fluxo/dia?' + q)).titulos);
+    const alvo = document.querySelector(`#tFluxo tr.det[data-det="${dia}"] td`);
+    if (!alvo) return;
+    alvo.innerHTML = l.length ? `<table>${l.map(t => `<tr><td>${t.tipo === 'receber' ? '📥' : '📤'}</td>
+      <td>${FIN.esc(t.pessoa)}<span class="dim"> · ${FIN.esc(t.hist || 'título ' + (t.num || ''))}${t.vendedor && t.tipo === 'receber' ? ' · ' + FIN.esc(t.vendedor) : ''}</span></td>
+      <td class="mono dim">${t.venc !== dia ? 'vence ' + FIN.dataCurta(t.venc) : ''}</td>
+      <td class="mono" style="text-align:right"><span class="${t.tipo === 'receber' ? 'pos' : 'neg'}">${FIN.brl2(t.valor)}</span></td></tr>`).join('')}</table>`
+      : '<span class="dim">Nenhum título neste dia.</span>';
+  } catch (e) { tr.innerHTML = `<span class="neg">${FIN.esc(e.message)}</span>`; }
+}
+
+function excel() {
+  const L = linhas(), comImp = document.getElementById('chkImp').checked && !PESSOA;
+  const n = v => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
+  const cab = [VIS === 'dia' ? 'Dia' : 'Semana (segunda)', 'Entradas', 'Saídas'].concat(comImp ? ['Importação estimada'] : []).concat(['Resultado', 'Saldo de fechamento']);
+  const linhasCsv = [cab, ['Saldo em conta hoje', '', ''].concat(comImp ? [''] : []).concat(['', n(lerSaldo())])]
+    .concat(L.map(d => [d.chave.split('-').reverse().join('/'), n(d.entrada), n(d.saida)].concat(comImp ? [n(d.imp)] : []).concat([n(d.res), n(d.saldo)])));
+  const blob = new Blob(['﻿' + linhasCsv.map(l => l.join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `fluxo_caixa_${VIS}_${P.hoje}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function realizado() {
+  const r = P.realizado;
+  FIN.grafico('gReal', { data: { labels: r.map(x => x.mes + (x.parcial ? '*' : '')), datasets: [
+    { type: 'bar', label: 'Recebido', data: r.map(x => x.recebido), backgroundColor: 'rgba(52,211,153,.65)', order: 2 },
+    { type: 'bar', label: 'Pago', data: r.map(x => x.pago), backgroundColor: 'rgba(248,113,113,.65)', order: 2 },
+    { type: 'line', label: 'Sobra do mês', data: r.map(x => x.recebido - x.pago), borderColor: '#38bdf8', backgroundColor: '#38bdf8', tension: .25, order: 1 }] },
+    options: { maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { tooltip: { callbacks: { label: c => `${c.dataset.label}: ${FIN.brl(c.raw)}` } } },
+      scales: { y: { ticks: { callback: v => FIN.curto(v) } } } } });
+  const fech = r.filter(x => !x.parcial);
+  const neg = fech.filter(x => x.recebido < x.pago).length;
+  const sobra = fech.reduce((s, x) => s + x.recebido - x.pago, 0);
+  document.getElementById('leReal').innerHTML = `Nos últimos ${fech.length} meses fechados sobraram <b>${FIN.curto(sobra)}</b>; em <b>${neg}</b> deles saiu mais do que entrou.`;
+}
+
+// controles
+const inp = document.getElementById('saldoIni');
+const mostraSaldo = () => { const v = lerSaldo(); inp.value = v ? v.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : ''; };
+mostraSaldo();
+inp.addEventListener('change', () => {
+  const v = parseFloat(inp.value.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.')) || 0;
+  gravar(CH_SALDO, String(v)); mostraSaldo(); if (P) fluxo();
+});
+document.getElementById('chkImp').checked = ler(CH_IMP, '0') === '1';
+document.getElementById('chkImp').addEventListener('change', e => { gravar(CH_IMP, e.target.checked ? '1' : '0'); if (P) fluxo(); });
+document.querySelectorAll('#segVis button').forEach(b => b.onclick = () => {
+  VIS = b.dataset.v; document.querySelectorAll('#segVis button').forEach(x => x.classList.toggle('on', x === b)); if (P) fluxo();
+});
+document.getElementById('btnExcel').onclick = () => P && excel();
+
+async function carregar() {
+  const app = document.getElementById('app');
+  app.classList.add('carregando');
+  try {
+    const q = new URLSearchParams({ filial: document.getElementById('fFilial').value, pessoa: PESSOA });
+    P = await FIN.api('/financeiro/api/posicao?' + q);
+    abertos.clear();
+    FIN.atualizado(P.atualizado);
+    document.getElementById('ctxHoje').textContent = 'hoje ' + FIN.data(P.hoje);
+    document.getElementById('loader').classList.add('hidden');
+    app.classList.remove('hidden');
+    document.getElementById('chkImpBox').style.display = PESSOA ? 'none' : '';
+    document.getElementById('chkImpTxt').textContent = `Incluir importação prevista (~${FIN.curto(P.importacao_media_mes)}/mês)`;
+    kpis(); fluxo(); realizado();
+  } catch (e) {
+    document.getElementById('loader').classList.remove('hidden');
+    document.getElementById('loader').innerHTML = `<div class="status-box erro">${FIN.esc(e.message)}</div>`;
+  } finally { app.classList.remove('carregando'); }
+}
+
+(async () => {
+  let busca = null;
+  try {
+    const o = await FIN.api('/financeiro/api/opcoes');
+    document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    busca = FIN.buscaPessoa(document.getElementById('fPessoa'), o.pessoas, cod => { PESSOA = cod; carregar(); });
+  } catch (e) { /* filtros são opcionais */ }
+  document.getElementById('fFilial').addEventListener('change', carregar);
+  document.getElementById('btnLimpar').onclick = () => {
+    document.getElementById('fFilial').value = '';
+    if (busca && PESSOA) busca.limpar(); else carregar();
+  };
+  carregar();
+})();
+</script>
+</body>
+</html>

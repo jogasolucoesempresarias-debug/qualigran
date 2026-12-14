@@ -77,11 +77,22 @@ filtros diferentes). Código: `receita.py` (SQL, só modo Postgres), `receita.ht
 ## Módulo Financeiro (13/12/2026)
 Área própria, como a Gestão de Estoque: pacote `financeiro/` (blueprint `/financeiro`), área `financeiro` no cadastro do
 usuário (Admin), cartão no portal e menu lateral próprio. Só existe com `financeiro` no `MODULOS`.
-- **Posição** (`/financeiro/`): a receber/a pagar, próximos 30 dias, fluxo projetado de 13 semanas pelo vencimento (com
-  saldo em conta digitado e guardado no navegador), agenda de 7 dias, realizado recebido × pago e maiores atrasados.
-- **Receber** (`/financeiro/receber`): aging, inadimplência 31–180 dias, provável perda (180+), prazo médio de
-  recebimento real, atraso médio, devedores com "ainda comprando" (cruza com a venda) e WhatsApp/ligar; quebra por
-  vendedor, filial e cobrança.
+- Abas (14/12/2026, pedido do João): **Fluxo de caixa · Contas a receber · Inadimplência · Contas a pagar · DRE**.
+- **Fluxo de caixa** (`/financeiro/`, tela inicial): tabela DIA A DIA das próximas 13 semanas (ou por semana) com entradas,
+  saídas, resultado e saldo de fechamento; clicar no dia abre os títulos (`/api/fluxo/dia`); botão Excel (CSV no navegador).
+  Vencimento em sábado/domingo/feriado nacional cai no dia útil seguinte (`dados.dia_util`, `feriados`; municipal não).
+  Saldo inicial DIGITADO (guardado no navegador): o saldo dos bancos não fecha pelo ERP (testado em 14/12: todas as contas
+  dariam negativo — falta saldo de abertura e parte do movimento). Importação sem título: opção "incluir importação
+  prevista" (média dos 3 últimos meses ÷ 21 dias úteis). Vencidos ficam numa linha FORA do saldo (não têm data).
+  Cartão de ciclo financeiro = prazo médio de recebimento − prazo médio de pagamento (12 meses).
+- **Contas a receber** (`/financeiro/receber`): só o A VENCER — por semana, prazo até vencer, clientes (próximo
+  vencimento, "deve" se também tem vencido, WhatsApp), quebra por vendedor/filial/cobrança, PMR, % pago em dia.
+- **Inadimplência** (`/financeiro/inadimplencia`): o VENCIDO — aging, inadimplência 31–180 dias, provável perda (180+),
+  devedores "ainda comprando", crédito de clientes, e ranking por vendedor com % do vencido sobre o que ele vendeu em
+  12 meses (base para limite de crédito/comissão). As duas telas leem a mesma `dados.receber()`.
+- **Contas a pagar** (`/financeiro/pagar`): a vencer por semana, aging, fornecedores (clique = extrato), despesa por
+  linha do DRE e por conta do ERP, maiores vencidos, PMP e % pago em dia. Vendedor não se aplica aqui nem na DRE (a
+  despesa não é do vendedor e o ERP não tem custo do produto).
 - **DRE** (`/financeiro/dre`): desenho da DRE da Tabela Auditoria (chips de ano/mês, mês a mês ou acumulado × ano
   anterior, cascata, composição, Pareto, detalhamento linha → conta → lançamento). Competência ou caixa.
 - Regras em `financeiro/dados.py` (`REGRAS`, `classificar`): plano gerencial do ERP por prefixo; contêiner/invoice =

@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>JOGA Analytics — Contas a pagar</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/joga-mark.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0"></script>
+<link rel="stylesheet" href="/static/tema.css">
+<script>try{var t=localStorage.getItem("joga:tema");if(t==="claro")document.documentElement.dataset.tema=t;}catch(e){}</script>
+<script src="/static/chart-tema.js"></script>
+<link rel="stylesheet" href="/static/financeiro.css">
+<script src="/static/financeiro.js"></script>
+</head>
+<body data-page="fin-pagar">
+<div class="pagina">
+  <div class="top-bar" data-joga-header data-titulo="Contas a pagar"></div>
+  <script src="/static/joga-header.js"></script>
+  <div class="contexto"><span><b>O que tenho que pagar, quando, para quem e em quê?</b> Títulos a pagar em aberto e como a Qualigran pagou nos últimos 12 meses.</span>
+    <span id="ctxHoje" class="mono"></span></div>
+
+  <div class="filtros">
+    <div><label>Filial</label><select id="fFilial"><option value="">Todas</option></select></div>
+    <div><label>Fornecedor</label><input type="search" id="fForn" placeholder="Digite o nome…" autocomplete="off"></div>
+    <button class="btn limpar" id="btnLimpar" type="button">Limpar filtros</button>
+  </div>
+
+  <div id="loader" class="loader"><img src="/static/joga-loader.svg" width="64" height="64" alt="">Carregando…</div>
+  <div id="app" class="hidden">
+    <div class="kpis" id="kpis"></div>
+    <div class="grade">
+      <div class="card c8">
+        <h3>A pagar por semana · 13 semanas</h3>
+        <div class="leitura" id="leSem"></div>
+        <div class="canvas"><canvas id="gSem"></canvas></div>
+        <div class="nota">Pelo dia útil em que o dinheiro sai: vencimento no fim de semana ou feriado conta no dia útil seguinte.
+          A importação (contêineres) é paga direto do banco, sem título, e não aparece aqui — ver o Fluxo de caixa.</div>
+      </div>
+      <div class="card c4">
+        <h3>Idade (aging)</h3>
+        <div class="leitura" id="leAging"></div>
+        <div class="canvas"><canvas id="gAging"></canvas></div>
+      </div>
+      <div class="card c7">
+        <h3><span id="fornTit">Fornecedores</span> <span class="dim mono" id="fornTot"></span></h3>
+        <div class="leitura" id="leForn"></div>
+        <div class="tab-wrap" id="tForn" style="max-height:470px"></div>
+      </div>
+      <div class="card c5">
+        <h3>Em que despesa</h3>
+        <div class="abas" id="abasC"><button data-c="linhas" class="on">Linha do DRE</button><button data-c="contas">Conta do ERP</button></div>
+        <div class="tab-wrap" id="tCat" style="max-height:430px"></div>
+        <div class="nota">"Sem conta no ERP": título lançado sem conta gerencial — classificar no ERP para entrar na DRE.</div>
+      </div>
+      <div class="card c12">
+        <h3>Maiores vencidos a pagar</h3>
+        <div class="tab-wrap" id="tVenc" style="max-height:380px"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+let G = null, cat = 'linhas', FORN = '';
+const k = (cls, l, v, d) => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+
+function kpis() {
+  const x = G.kpis;
+  document.getElementById('kpis').innerHTML =
+    k('verm', 'A pagar', FIN.curto(x.total), `${FIN.num(x.fornecedores)} fornecedores`) +
+    k(x.vencido > 0 ? 'amar' : 'verde', 'Vencido', FIN.curto(x.vencido), `${FIN.num(x.fornecedores_vencido)} fornecedores com título vencido`) +
+    k('', 'Próximos 7 dias', FIN.curto(x.a_vencer_7), 'vence até daqui a uma semana') +
+    k('', 'Próximos 30 dias', FIN.curto(x.a_vencer_30), `${FIN.pct(x.a_vencer ? x.a_vencer_30 / x.a_vencer : null)} do que está a vencer`) +
+    k('', 'Prazo médio de pagamento', x.pmp == null ? '—' : `${FIN.num(x.pmp)} dias`, 'da emissão ao pagamento, ponderado por valor (12 meses)') +
+    k(x.pct_em_dia != null && x.pct_em_dia < .8 ? 'amar' : 'verde', 'Pago em dia', FIN.pct(x.pct_em_dia),
+      `do pago em 12 meses saiu até 3 dias do vencimento · atraso médio ${x.atraso_medio == null ? '—' : x.atraso_medio.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' dias'}`);
+}
+
+function semanas() {
+  const s = G.semanas, lab = s.map((x, i) => i === 0 ? 'esta semana' : FIN.dataCurta(x.ini));
+  FIN.grafico('gSem', { type: 'bar', data: { labels: lab, datasets: [{ data: s.map(x => x.valor), backgroundColor: 'rgba(248,113,113,.7)', borderRadius: 4 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+      tooltip: { callbacks: { title: c => 'Semana de ' + c[0].label, label: c => FIN.brl(c.raw) } } },
+      scales: { y: { ticks: { callback: v => FIN.curto(v) } } } } });
+  const max = s.reduce((m, x, i) => (x.valor > (m.v ?? -1) ? { i, v: x.valor } : m), {});
+  const tot = s.reduce((a, x) => a + x.valor, 0);
+  document.getElementById('leSem').innerHTML = `Nas 13 semanas saem <b>${FIN.curto(tot)}</b> pelos títulos; a semana mais pesada é a de <b>${lab[max.i]}</b> (${FIN.curto(max.v)}).`;
+}
+
+function aging() {
+  const f = G.faixas, tot = f.reduce((s, x) => s + x.valor, 0), cores = ['#38bdf8', '#a3e635', '#facc15', '#fb923c', '#f87171', '#dc2626'];
+  FIN.grafico('gAging', { type: 'bar', data: { labels: f.map(x => x.rotulo), datasets: [{ data: f.map(x => x.valor), backgroundColor: cores, borderRadius: 4 }] },
+    options: { maintainAspectRatio: false, plugins: { legend: { display: false },
+      tooltip: { callbacks: { label: c => `${FIN.brl(c.raw)} · ${f[c.dataIndex].n} títulos · ${FIN.pct(tot ? c.raw / tot : null)}` } } },
+      scales: { y: { ticks: { callback: v => FIN.curto(v) } } } } });
+  const v30 = f.filter(x => !['a_vencer', '1_30'].includes(x.key)).reduce((s, x) => s + x.valor, 0);
+  document.getElementById('leAging').innerHTML = `<b>${FIN.curto(v30)}</b> estão vencidos há mais de 30 dias — conferir se é dívida mesmo ou título esquecido de baixar no ERP.`;
+}
+
+function fornecedores() {
+  if (G.extrato) return extrato();
+  const l = G.fornecedores, max = Math.max(1, ...l.map(x => x.a_vencer + x.vencido));
+  const tot = l.reduce((s, x) => s + x.a_vencer + x.vencido, 0), top5 = l.slice(0, 5).reduce((s, x) => s + x.a_vencer + x.vencido, 0);
+  document.getElementById('fornTot').textContent = `${l.length} · ${FIN.curto(tot)}`;
+  document.getElementById('leForn').innerHTML = `Os 5 maiores fornecedores somam <b>${FIN.pct(tot ? top5 / tot : null)}</b> do que está em aberto.`;
+  document.getElementById('tForn').innerHTML = l.length ? `<table class="t"><thead><tr><th>Fornecedor</th><th class="n">Em aberto</th><th class="n">Vencido</th>
+    <th>Próximo vencimento</th><th class="n">Títulos</th></tr></thead><tbody>` +
+    l.slice(0, 200).map(f => `<tr class="clic" data-cod="${f.cod}"><td>${FIN.esc(f.fornecedor)}<div class="dim" style="font-size:.7rem">${FIN.esc(f.despesa)}</div></td>
+      <td class="n barra"><i style="width:${((f.a_vencer + f.vencido) / max * 100).toFixed(0)}%"></i><span>${FIN.brl(f.a_vencer + f.vencido)}</span></td>
+      <td class="n">${f.vencido ? `<span class="${f.maior_atraso > 30 ? 'neg' : 'amar'}">${FIN.brl(f.vencido)}</span>` : '<span class="dim">—</span>'}</td>
+      <td class="mono">${FIN.data(f.prox_venc)}</td><td class="n">${FIN.num(f.n)}</td></tr>`).join('') + '</tbody></table>'
+    : '<div class="status-box">Nada a pagar neste filtro.</div>';
+  document.querySelectorAll('#tForn tr.clic').forEach(tr => tr.onclick = () => {
+    const f = G.fornecedores.find(x => String(x.cod) === tr.dataset.cod);
+    if (f && BUSCA) { document.getElementById('fForn').value = `${f.fornecedor} · ${f.cod}`; document.getElementById('fForn').dispatchEvent(new Event('change')); }
+  });
+}
+
+function extrato() {
+  const ab = G.extrato.abertos, pg = G.extrato.pagos;
+  const nome = document.getElementById('fForn').value.replace(/ · \d+$/, '');
+  document.getElementById('fornTot').textContent = '';
+  document.getElementById('leForn').innerHTML = `Títulos de <b>${FIN.esc(nome)}</b> em aberto e os últimos pagamentos.`;
+  const tAb = ab.length ? `<table class="t"><thead><tr><th>Título</th><th>Emissão</th><th>Vencimento</th><th class="n">Saldo</th><th class="n">Dias</th><th>Histórico</th></tr></thead><tbody>` +
+    ab.map(t => `<tr><td class="mono">${FIN.esc(t.num)}</td><td class="mono">${FIN.data(t.emissao)}</td><td class="mono">${FIN.data(t.venc)}</td>
+      <td class="n">${FIN.brl2(t.saldo)}</td>
+      <td class="n">${t.dias > 0 ? `<span class="tag ${t.dias > 30 ? 'verm' : 'amar'}">${t.dias} d</span>` : '<span class="dim">a vencer</span>'}</td>
+      <td class="dim" style="font-size:.72rem">${FIN.esc(t.vendedor)}</td></tr>`).join('') + '</tbody></table>' : '<div class="status-box">Nada em aberto.</div>';
+  const tPg = pg.length ? `<table class="t"><thead><tr><th>Título</th><th>Vencimento</th><th>Pagamento</th><th class="n">Atraso</th><th class="n">Valor</th><th>Conta</th></tr></thead><tbody>` +
+    pg.map(t => `<tr><td class="mono">${FIN.esc(t.num)}</td><td class="mono">${FIN.data(t.venc)}</td><td class="mono">${FIN.data(t.pagto)}</td>
+      <td class="n">${t.atraso > 3 ? `<span class="tag ${t.atraso > 30 ? 'verm' : 'amar'}">${t.atraso} d</span>` : '<span class="dim">em dia</span>'}</td>
+      <td class="n">${FIN.brl2(t.valor)}</td><td class="dim">${FIN.esc(t.conta)}</td></tr>`).join('') + '</tbody></table>' : '<div class="status-box">Sem pagamentos.</div>';
+  document.getElementById('tForn').innerHTML = `<h3 style="margin:4px 0 6px">Em aberto</h3>${tAb}<h3 style="margin:14px 0 6px">Últimos pagamentos</h3>${tPg}`;
+}
+
+function categorias() {
+  const l = G[cat] || [], max = Math.max(1, ...l.map(x => x.a_vencer + x.vencido));
+  document.getElementById('tCat').innerHTML = `<table class="t"><thead><tr><th>${cat === 'linhas' ? 'Linha do DRE' : 'Conta'}</th>
+    <th class="n">A vencer</th><th class="n">Vencido</th></tr></thead><tbody>` +
+    l.map(x => `<tr><td>${FIN.esc(x.nome)}${cat === 'contas' ? `<div class="dim" style="font-size:.7rem">${FIN.esc(x.linha)}</div>` : ''}</td>
+      <td class="n barra"><i style="width:${((x.a_vencer + x.vencido) / max * 100).toFixed(0)}%"></i><span>${FIN.brl(x.a_vencer)}</span></td>
+      <td class="n ${x.vencido ? 'neg' : 'dim'}">${x.vencido ? FIN.brl(x.vencido) : '—'}</td></tr>`).join('') + '</tbody></table>';
+}
+
+function vencidos() {
+  const l = G.vencidos;
+  document.getElementById('tVenc').innerHTML = l.length ? `<table class="t"><thead><tr><th>Fornecedor</th><th>Histórico</th><th>Título</th><th>Vencimento</th><th class="n">Dias</th><th class="n">Valor</th></tr></thead><tbody>` +
+    l.map(x => `<tr><td>${FIN.esc(x.pessoa)}</td><td class="dim" style="font-size:.74rem">${FIN.esc(x.hist)}</td><td class="mono">${FIN.esc(x.num)}</td>
+      <td class="mono">${FIN.data(x.venc)}</td>
+      <td class="n"><span class="tag ${x.dias > 90 ? 'verm' : x.dias > 30 ? 'amar' : 'cinza'}">${FIN.num(x.dias)}</span></td>
+      <td class="n">${FIN.brl(x.valor)}</td></tr>`).join('') + '</tbody></table>' : '<div class="status-box">Nada vencido.</div>';
+}
+
+async function carregar() {
+  const app = document.getElementById('app');
+  app.classList.add('carregando');
+  try {
+    G = await FIN.api('/financeiro/api/pagar?' + new URLSearchParams({ filial: document.getElementById('fFilial').value, fornecedor: FORN }));
+    FIN.atualizado(G.atualizado);
+    document.getElementById('ctxHoje').textContent = 'hoje ' + FIN.data(G.hoje);
+    document.getElementById('loader').classList.add('hidden');
+    app.classList.remove('hidden');
+    document.getElementById('fornTit').textContent = G.extrato ? 'Títulos do fornecedor' : 'Fornecedores';
+    kpis(); semanas(); aging(); fornecedores(); categorias(); vencidos();
+  } catch (e) {
+    document.getElementById('loader').classList.remove('hidden');
+    document.getElementById('loader').innerHTML = `<div class="status-box erro">${FIN.esc(e.message)}</div>`;
+  } finally { app.classList.remove('carregando'); }
+}
+
+document.querySelectorAll('#abasC button').forEach(b => b.onclick = () => {
+  cat = b.dataset.c; document.querySelectorAll('#abasC button').forEach(x => x.classList.toggle('on', x === b)); if (G) categorias();
+});
+document.getElementById('fFilial').addEventListener('change', carregar);
+let BUSCA = null;
+(async () => {
+  try {
+    const o = await FIN.api('/financeiro/api/opcoes');
+    document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    BUSCA = FIN.buscaPessoa(document.getElementById('fForn'), o.pessoas.filter(x => x.fornecedor), cod => { FORN = cod; carregar(); });
+  } catch (e) { /* filtros são opcionais */ }
+  document.getElementById('btnLimpar').onclick = () => {
+    document.getElementById('fFilial').value = '';
+    if (BUSCA && FORN) BUSCA.limpar(); else carregar();
+  };
+  carregar();
+})();
+</script>
+</body>
+</html>

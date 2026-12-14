@@ -4,6 +4,7 @@ import re
 
 import csv
 import io
+from datetime import date
 
 from flask import Blueprint, Response, jsonify, request, send_from_directory
 
@@ -47,15 +48,25 @@ def _sug():
     return request.args.get('sug', '1') != '0'
 
 
-# ── páginas ──
+# ── páginas (14/12/2026: abas Fluxo de caixa · Contas a receber · Inadimplência · Contas a pagar · DRE) ──
 @bp.route('/')
-def pagina_posicao():
-    return send_from_directory(_PKG_DIR, 'posicao.html')
+def pagina_fluxo():
+    return send_from_directory(_PKG_DIR, 'fluxo.html')
 
 
 @bp.route('/receber')
 def pagina_receber():
     return send_from_directory(_PKG_DIR, 'receber.html')
+
+
+@bp.route('/inadimplencia')
+def pagina_inadimplencia():
+    return send_from_directory(_PKG_DIR, 'inadimplencia.html')
+
+
+@bp.route('/pagar')
+def pagina_pagar():
+    return send_from_directory(_PKG_DIR, 'pagar.html')
 
 
 @bp.route('/dre')
@@ -68,9 +79,31 @@ def pagina_dre():
 def api_posicao():
     try:
         fil, pes = _int_arg('filial'), _int_arg('pessoa')
-        r = dados.posicao(fil, pes)
-        r['vencidos_receber'] = dados.vencidos('S', 15, fil, pes)
-        r['vencidos_pagar'] = dados.vencidos('E', 15, fil, pes)
+        r = dados.posicao(fil, pes)          # alimenta o Fluxo de caixa (os vencidos têm tela própria)
+        r['atualizado'] = dados.ultima_carga()
+        return jsonify(r)
+    except Exception as e:                                   # noqa: BLE001
+        return _erro(e)
+
+
+@bp.route('/api/fluxo/dia')
+def api_fluxo_dia():
+    """Títulos de um dia útil do fluxo (clique na linha da tabela)."""
+    try:
+        dia = date.fromisoformat((request.args.get('data') or '')[:10])
+    except ValueError:
+        return jsonify({'ok': False, 'error': 'Data inválida'}), 400
+    try:
+        return jsonify({'ok': True, 'data': dia.isoformat(),
+                        'titulos': dados.titulos_dia(dia, _int_arg('filial'), _int_arg('pessoa'))})
+    except Exception as e:                                   # noqa: BLE001
+        return _erro(e)
+
+
+@bp.route('/api/pagar')
+def api_pagar():
+    try:
+        r = dados.pagar(_int_arg('filial'), _int_arg('fornecedor'))
         r['atualizado'] = dados.ultima_carga()
         return jsonify(r)
     except Exception as e:                                   # noqa: BLE001

@@ -89,3 +89,35 @@ def test_historico_vence_o_fornecedor_na_sugestao():
     assert dados._efetiva(mapa, 'E', 0, 'FORNECEDOR X', None) == (10, True)     # depois o fornecedor
     assert dados._efetiva(mapa, 'E', 0, 'OUTRO', None) == (0, False)           # sem base: segue sem conta
     assert dados._efetiva(mapa, 'S', 0, 'FORNECEDOR X', 77) == (0, False)      # entrada nunca é sugerida
+
+
+# ── Fluxo de caixa dia a dia (14/12/2026) ──
+def test_pascoa_e_feriados_moveis():
+    from datetime import date
+    assert dados._pascoa(2026) == date(2026, 4, 5)
+    assert dados._pascoa(2027) == date(2027, 3, 28)
+    f = dados.feriados(2027)
+    assert f[date(2027, 2, 8)] == 'Carnaval' and f[date(2027, 2, 9)] == 'Carnaval'
+    assert f[date(2027, 3, 26)] == 'Sexta-feira Santa'
+    assert f[date(2027, 5, 27)] == 'Corpus Christi'
+    assert date(2026, 11, 20) in dados.feriados(2026)          # Consciência Negra é nacional desde 2024
+
+
+def test_vencimento_no_fim_de_semana_ou_feriado_cai_no_dia_util():
+    from datetime import date
+    assert dados.dia_util(date(2026, 12, 14)) == date(2026, 12, 14)   # segunda comum
+    assert dados.dia_util(date(2026, 12, 19)) == date(2026, 12, 21)   # sábado → segunda
+    assert dados.dia_util(date(2026, 12, 25)) == date(2026, 12, 28)   # Natal (sexta) → segunda
+    assert dados.dia_util(date(2027, 2, 6)) == date(2027, 2, 10)      # sábado de Carnaval → quarta de cinzas
+
+
+def test_abas_do_financeiro_registradas():
+    """As cinco abas (Fluxo, Receber, Inadimplência, Pagar, DRE) e as APIs novas existem no blueprint."""
+    from financeiro.routes import bp
+    from flask import Flask
+    app = Flask(__name__)
+    app.register_blueprint(bp)
+    regras = {r.rule for r in app.url_map.iter_rules()}
+    for r in ('/financeiro/', '/financeiro/receber', '/financeiro/inadimplencia', '/financeiro/pagar', '/financeiro/dre',
+              '/financeiro/api/pagar', '/financeiro/api/fluxo/dia'):
+        assert r in regras, r

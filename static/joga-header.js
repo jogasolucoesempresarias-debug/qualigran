@@ -19,7 +19,7 @@
   const AREAS = {
     comercial: { rotulo: 'Comercial', href: '/', dica: 'Vendas, carteira e metas' },
     compras: { rotulo: 'Gestão de Estoque', href: '/estoque/', dica: 'Reposição, ruptura, validade e pedidos' },
-    financeiro: { rotulo: 'Financeiro', href: '/financeiro/', dica: 'Fluxo de caixa, receber e DRE' },
+    financeiro: { rotulo: 'Financeiro', href: '/financeiro/', dica: 'Fluxo de caixa, receber, pagar, inadimplência e DRE' },
   };
   const ROTULO_ADMIN = 'Administração';
 
@@ -54,8 +54,10 @@
   // Menu do FINANCEIRO (módulo separado, como o Estoque): 3 telas.
   const GRUPOS_FIN = [
     { nome: 'Financeiro', itens: [
-      { href: '/financeiro/', rotulo: 'Posição', ic: '🏦', comercial: false },
-      { href: '/financeiro/receber', rotulo: 'Receber', ic: '📥', comercial: false },
+      { href: '/financeiro/', rotulo: 'Fluxo de caixa', ic: '🏦', comercial: false },
+      { href: '/financeiro/receber', rotulo: 'Contas a receber', ic: '📥', comercial: false },
+      { href: '/financeiro/inadimplencia', rotulo: 'Inadimplência', ic: '⏰', comercial: false },
+      { href: '/financeiro/pagar', rotulo: 'Contas a pagar', ic: '📤', comercial: false },
       { href: '/financeiro/dre', rotulo: 'DRE', ic: '📑', comercial: false },
     ] },
   ];
