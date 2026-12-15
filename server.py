@@ -139,6 +139,12 @@ def _cache_ns(key):
     fonte = CONFIG['data_source']
     if fonte == 'postgres':
         fonte += ':' + os.getenv('ANALYTICS_DB_NAME', 'joga_demo')
+        # nº da carga na chave: entrou dado novo, TODA tela recalcula. Com o TTL de 1 h, uma tela podia ficar na
+        # carga anterior e outra na nova, e os totais não batiam (15/12/2026).
+        try:
+            fonte += ':c' + provider_sql.carga_tag()
+        except Exception:
+            pass
     return f'{fonte}:{key}'
 
 
@@ -6253,7 +6259,7 @@ def _performance_dados():
     ref = ins['ref']
     # `:b2` = base de cobertura sem os excluídos (21/10/2026) — não é mudança de escala da nota,
     # por isso não sobe o NOTA_VERSAO.
-    key = f'multpel:performance:{ref}:v{performance_comercial.NOTA_VERSAO}:b2'
+    key = f'multpel:performance:{ref}:v{performance_comercial.NOTA_VERSAO}:b3'
     cached = _cache_get(key)
     hist_pesos = _perf_pesos_historico()
     pesos, comp_pesos = performance_comercial.pesos_vigentes(hist_pesos, ref)
@@ -10990,6 +10996,15 @@ def _metas_escopo_codusur(supervisores):
     return {int(cu) for cu, info in vmap.items() if info.get('codsupervisor') in alvo}
 
 
+def _metas_filiais(supervisores):
+    """Filiais do recorte das Metas (modo BD): as do usuário ou as do filtro; None = todas. Vendedor logado é
+    recortado pelo próprio código, não pela filial."""
+    if session.get('codusur'):
+        return None
+    sups = _session_supervisores() or supervisores
+    return sorted({int(s) for s in sups}) if sups else None
+
+
 def _metas_rbac_frag(tabela, escopo):
     """Fragmento DAX RBAC por CODUSUR. escopo=None → '' (tudo); escopo vazio → impossível."""
     if escopo is None:
@@ -11102,14 +11117,14 @@ def _carregar_metas_realizado(ano, mes, supervisores):
     # Antes, o TTL de 1h desalinhava do ciclo de 2h e servia número de refresh anterior. Mês
     # fechado não muda → tag estática.
     rf = _meta_refresh_tag() if corrente else 'fechado'
-    key = cache_key_for_user('metas:realizado', {'ano': ano, 'mes': mes,
+    key = cache_key_for_user('metas:realizado:v2', {'ano': ano, 'mes': mes,
                                                   'sup': _sup_cache_key(supervisores), 'rf': rf})
     cached = _cache_get(key)
     if cached:
         return cached
 
-    if CONFIG['data_source'] == 'postgres':          # modo BD: realizado lido do pcpedc/faturamento
-        out = provider_sql.metas_realizado(ano, mes, escopo)
+    if CONFIG['data_source'] == 'postgres':          # modo BD: realizado = faturamento (o do Dashboard)
+        out = provider_sql.metas_realizado(ano, mes, escopo, _metas_filiais(supervisores))
         _cache_set(key, out, 'dax_agregado')
         return out
 
@@ -11501,12 +11516,12 @@ def api_metas_serie():
     from datetime import date as _date
     corrente = (ano == _date.today().year and mes == _date.today().month)
     rf = _meta_refresh_tag() if corrente else 'fechado'  # segue o refresh do META (igual ao realizado)
-    key = cache_key_for_user('metas:serie', {'ano': ano, 'mes': mes, 'sup': _sup_cache_key(sup), 'rf': rf})
+    key = cache_key_for_user('metas:serie:v2', {'ano': ano, 'mes': mes, 'sup': _sup_cache_key(sup), 'rf': rf})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
-    if CONFIG['data_source'] == 'postgres':          # modo BD: série diária lida do pcpedc
-        serie = provider_sql.metas_serie(ano, mes, escopo)
+    if CONFIG['data_source'] == 'postgres':          # modo BD: série diária do faturamento
+        serie = provider_sql.metas_serie(ano, mes, escopo, _metas_filiais(sup))
         resp = {'ok': True, 'ano': ano, 'mes': mes, 'serie': serie}
         _cache_set(key, resp, 'dax_agregado')
         return jsonify(resp)

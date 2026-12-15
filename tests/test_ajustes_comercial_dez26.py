@@ -51,3 +51,43 @@ def test_whatsapp_so_de_celular_e_exterior_com_pais():
     assert movel['whatsapp'] == '5511987654321'
     fora = celular._contato_linha(['', '', '', '(595)0990000000', '', '', None, 'ASSUNCAO', 'EX', 'PARAGUAI'])
     assert fora['whatsapp'] == '5950990000000' and fora['exterior']
+
+
+# ── Metas × Dashboard (15/12/2026: "valor de receita divergente da tela principal") ──
+def test_metas_recorta_pela_filial_da_nota_e_vendedor_pelo_codigo():
+    p = server.provider_sql
+    assert p._metas_recorte({10, 11}, [1]) == ' AND codsupervisor IN (1)'
+    assert p._metas_recorte({10}, None) == ' AND codusur IN (10)'
+    assert p._metas_recorte(None, None) == ''
+    with server.app.test_request_context('/'):
+        server.session['role'] = 'admin'
+        assert server._metas_filiais([5, 1]) == [1, 5] and server._metas_filiais(None) is None
+        server.session['codusur'] = 10           # vendedor: só o que é dele, nunca a filial inteira
+        assert server._metas_filiais([1]) is None
+
+
+def test_hoje_e_carga_releem_depois_de_um_minuto(monkeypatch):
+    from datetime import date
+    p = server.provider_sql
+    monkeypatch.delenv('ANALYTICS_HOJE', raising=False)
+    banco = {'dia': date(2026, 12, 14), 'id': 1}
+
+    class Cur:
+        def execute(self, q, a=None): self.q = q
+        def fetchone(self):
+            return (banco['dia'],) if 'dtsaida' in self.q else (True,) if 'to_regclass' in self.q else (banco['id'],)
+
+    class Conn:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def cursor(self): return Cur()
+
+    relogio = [1000.0]
+    monkeypatch.setattr(p, '_REF', {'hoje': None, 'tag': '', 'lido': 0.0})
+    monkeypatch.setattr(p, 'analytics_conn', lambda: Conn())
+    monkeypatch.setattr(p.time, 'monotonic', lambda: relogio[0])
+    assert (p.hoje_analitico(), p.carga_tag()) == (date(2026, 12, 14), '1')
+    banco.update(dia=date(2026, 12, 15), id=2)
+    assert p.hoje_analitico() == date(2026, 12, 14)      # ainda dentro do minuto
+    relogio[0] += 61
+    assert (p.hoje_analitico(), p.carga_tag()) == (date(2026, 12, 15), '2')

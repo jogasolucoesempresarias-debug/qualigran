@@ -10,6 +10,7 @@ caminho DAX, pra reusar rfm.py/cohort.py/estoque.core sem alteração.
 - Medidas em coluna crua (as mesmas fórmulas validadas em medidas_dax.py, agora em SQL).
 """
 import os
+import time
 import calendar
 from datetime import date, timedelta
 from pathlib import Path
@@ -50,27 +51,45 @@ CDEV = f"coalesce(sum(vlcustofin) FILTER (WHERE {_DEV_EXCL}), 0)"
 
 
 # ───────────────────────── "hoje" ancorado no dado (não em date.today()) ─────────────────────────
-_HOJE_CACHE = None
+_REF = {"hoje": None, "tag": "", "lido": 0.0}
+_REF_TTL = 60      # segundos
+
+
+def _referencia():
+    """Relê, no máximo 1×/min, a última data com venda e o nº da última carga — os dois JUNTOS, para o período e
+    o cache mudarem no mesmo instante. Até 15/12/2026 a data ficava presa até o app reiniciar: depois da carga do
+    dia 15 o "mês atual" do Dashboard seguia até o dia 14. Banco fora do ar: fica com o que já tinha."""
+    if _REF["hoje"] is not None and time.monotonic() - _REF["lido"] < _REF_TTL:
+        return _REF
+    try:
+        with analytics_conn() as c:
+            cur = c.cursor()
+            cur.execute("SELECT max(dtsaida) FROM faturamento_vendas")
+            hoje = cur.fetchone()[0]
+            cur.execute("SELECT to_regclass('public.redsis_carga') IS NOT NULL")
+            tag = ""
+            if cur.fetchone()[0]:
+                cur.execute("SELECT max(id) FROM redsis_carga WHERE ok")
+                tag = str(cur.fetchone()[0] or "")
+        _REF.update(hoje=hoje or date.today(), tag=tag)
+    except Exception:
+        if _REF["hoje"] is None:
+            raise
+    _REF["lido"] = time.monotonic()
+    return _REF
 
 
 def hoje_analitico():
-    """'Hoje' do modo BD = max(dtsaida) do joga_demo (override por env ANALYTICS_HOJE=YYYY-MM-DD).
-    Ancorar o "hoje" no dado (em vez de date.today()) mantém a demo viva com o passar do tempo sem
-    regenerar o fato: janelas relativas (12m, recente/anterior, mês corrente) seguem o último dia com
-    venda. Só o modo postgres usa isto; o caminho DAX/Power BI usa TODAY() (correto no cliente real)."""
-    global _HOJE_CACHE
-    if _HOJE_CACHE is not None:
-        return _HOJE_CACHE
+    """'Hoje' do modo BD = max(dtsaida) da base (override por env ANALYTICS_HOJE=YYYY-MM-DD).
+    Ancorar o "hoje" no dado (em vez de date.today()): janelas relativas (12m, recente/anterior, mês corrente)
+    seguem o último dia com venda. Só o modo postgres usa isto; o caminho DAX/Power BI usa TODAY()."""
     env = os.getenv("ANALYTICS_HOJE")
-    if env:
-        _HOJE_CACHE = date.fromisoformat(env)
-        return _HOJE_CACHE
-    with analytics_conn() as c:
-        cur = c.cursor()
-        cur.execute("SELECT max(dtsaida) FROM faturamento_vendas")
-        r = cur.fetchone()[0]
-    _HOJE_CACHE = r or date.today()
-    return _HOJE_CACHE
+    return date.fromisoformat(env) if env else _referencia()["hoje"]
+
+
+def carga_tag():
+    """Nº da última carga OK: entra na chave do cache, para toda tela virar junto quando o dado muda."""
+    return _referencia()["tag"]
 
 
 # ───────────────────────── período (espelha filtro_periodo) ─────────────────────────
@@ -879,12 +898,12 @@ def top_clientes(rbac, metrica="lucro", limit=10, periodo="12m"):
 
 
 
-# ───────────────────────── Metas (dataset META → pcpedc/pcpedi) ─────────────────────────
-# Fonte do REALIZADO = PEDIDOS (pcpedc), não faturamento (memória multpel-metas-bi). Filtros de
-# posição espelham _carregar_metas_realizado: venda/rentab por posicao IN ('F','L'); clientes por
-# ('F','L','B'). Na demo, posicao é toda 'F' (gerar_fato) — os IN reduzem a 'F', contam tudo.
-# MIX vem de faturamento_vendas (distinct codprod do mês): pcpedc é por pedido (sem codprod) e a
-# pcpedi da demo está vazia — calibração de demo, coerente (o mês é o mesmo).
+# ───────────────────────── Metas ─────────────────────────
+# REALIZADO = a MESMA venda do Dashboard: faturamento na data da SAÍDA (15/12/2026). Vinha dos pedidos (pcpedc),
+# herança do produto, onde pedido e nota são coisas separadas. Aqui só existe o pedido que já saiu, então contar pela
+# data do pedido deixava de fora do mês tudo o que foi pedido antes e saiu agora — e as duas telas não batiam.
+# Filial: no total e na linha da filial vale a filial da NOTA (como no Dashboard); na linha do vendedor, tudo o que
+# ele vendeu, de qualquer filial (a meta é dele).
 def _dias_uteis_meta(ano, mes):
     """Dias úteis (seg-sex) do mês: total/decorridos/restantes, ancorados em hoje_analitico.
     Sem feriados (a demo não tem calendário de feriado) — alinha com _dias_uteis_mes_fechado."""
@@ -901,77 +920,37 @@ def _dias_uteis_meta(ano, mes):
     return {"mes": tot, "decorridos": dec, "restantes": tot - dec}
 
 
-def metas_realizado(ano, mes, escopo):
-    """Realizado das 4 métricas por vendedor/supervisor/total, no formato de
-    _carregar_metas_realizado: {dias, por_supervisor, por_vendedor, total}. escopo = set de codusur
-    (ou None = tudo). proj_venda=None → server recalcula run-rate via metas.linha_metrica."""
+def _metas_recorte(escopo, filiais):
+    """Recorte do total/linha de filial: filial da nota quando há filial; senão, os vendedores do escopo."""
+    return _in_frag(filiais, "codsupervisor") if filiais is not None else _in_frag(escopo, "codusur")
+
+
+def metas_realizado(ano, mes, escopo, filiais=None):
+    """Realizado das 4 métricas por vendedor/filial/total: {dias, por_supervisor, por_vendedor, total}.
+    escopo = set de codusur (None = tudo); filiais = filiais do filtro/usuário (None = sem recorte de filial).
+    proj_venda=None → server recalcula run-rate via metas.linha_metrica."""
     ano, mes = int(ano), int(mes)
-    e_ped = _in_frag(escopo, "p.codusur")     # pcpedc alias p
-    e_fat = _in_frag(escopo, "codusur")       # faturamento_vendas
-    e_fatu = _in_frag(escopo, "fv.codusur")   # faturamento com alias fv (join)
-    wy = "extract(year FROM p.data)=%s AND extract(month FROM p.data)=%s"
-    wyf = "extract(year FROM dtsaida)=%s AND extract(month FROM dtsaida)=%s"
-    fl = "p.posicao IN ('F','L')"
-    flb = "p.posicao IN ('F','L','B')"
-    # venda + clientes vêm de pcpedc (pedidos). rentabilidade(lucro R$) + mix vêm de
-    # faturamento_vendas: pcpedc não tem custo (vlcustofin=NULL) nem codprod (grão=pedido) e a pcpedi
-    # da demo está vazia. Calibração de demo, coerente (mesmo mês/escopo). venda_sb = venda (sem bônus).
-    _vazio = {"venda": 0, "venda_sb": 0, "rentabilidade": 0, "clientes": 0, "mix": 0, "proj_venda": None}
+    d0, d1 = _mes(ano, mes)
+    w = _metas_recorte(escopo, filiais)
+    cols = f"{VB}, count(DISTINCT codcli), count(DISTINCT codprod), {LUCRO}"
+    base = "FROM faturamento_vendas WHERE codoper='S' AND dtsaida BETWEEN %s AND %s"
+
+    def linha(r):
+        venda, cli, mix, lucro = r
+        return {"venda": float(venda or 0), "venda_sb": float(venda or 0), "rentabilidade": float(lucro or 0),
+                "clientes": int(cli or 0), "mix": int(mix or 0), "proj_venda": None}
+
     with analytics_conn() as c:
         cur = c.cursor()
-        # ── por vendedor ──
-        cur.execute(f"""SELECT p.codusur,
-                coalesce(sum(p.vlatend) FILTER (WHERE {fl}),0) venda,
-                count(DISTINCT p.codcli) FILTER (WHERE {flb}) clientes
-            FROM pcpedc p WHERE {wy}{e_ped} GROUP BY p.codusur""", (ano, mes))
-        por_vendedor = {}
-        for cu, venda, cli in cur.fetchall():
-            if cu is not None:
-                por_vendedor[str(int(cu))] = {**_vazio, "venda": float(venda),
-                                              "venda_sb": float(venda), "clientes": int(cli or 0)}
-        cur.execute(f"""SELECT codusur, count(DISTINCT codprod) mix, {LUCRO} lucro
-            FROM faturamento_vendas WHERE codoper='S' AND {wyf}{e_fat}
-            GROUP BY codusur""", (ano, mes))
-        for cu, mix, lucro in cur.fetchall():
-            if cu is None:
-                continue
-            d = por_vendedor.setdefault(str(int(cu)), dict(_vazio))
-            d["mix"] = int(mix or 0); d["rentabilidade"] = float(lucro)
-        # ── por supervisor (join pcusuari; clientes/mix distinct no grão) ──
-        cur.execute(f"""SELECT u.codsupervisor,
-                coalesce(sum(p.vlatend) FILTER (WHERE {fl}),0) venda,
-                count(DISTINCT p.codcli) FILTER (WHERE {flb}) clientes
-            FROM pcpedc p JOIN pcusuari u ON u.codusur=p.codusur
-            WHERE {wy}{e_ped} GROUP BY u.codsupervisor""", (ano, mes))
-        por_supervisor = {}
-        for cs, venda, cli in cur.fetchall():
-            if cs is not None:
-                por_supervisor[str(int(cs))] = {**_vazio, "nome": None, "venda": float(venda),
-                                                "venda_sb": float(venda), "clientes": int(cli or 0)}
-        cur.execute(f"""SELECT u.codsupervisor, count(DISTINCT fv.codprod) mix, {LUCRO} lucro
-            FROM faturamento_vendas fv JOIN pcusuari u ON u.codusur=fv.codusur
-            WHERE fv.codoper='S' AND extract(year FROM fv.dtsaida)=%s
-              AND extract(month FROM fv.dtsaida)=%s{e_fatu} GROUP BY u.codsupervisor""", (ano, mes))
-        for cs, mix, lucro in cur.fetchall():
-            if cs is None:
-                continue
-            d = por_supervisor.setdefault(str(int(cs)), {**_vazio, "nome": None})
-            d["mix"] = int(mix or 0); d["rentabilidade"] = float(lucro)
-        # ── totais (distinct verdadeiro no escopo) ──
-        cur.execute(f"""SELECT coalesce(sum(p.vlatend) FILTER (WHERE {fl}),0),
-                count(DISTINCT p.codcli) FILTER (WHERE {flb})
-            FROM pcpedc p WHERE {wy}{e_ped}""", (ano, mes))
-        tv, tc = cur.fetchone()
-        cur.execute(f"""SELECT count(DISTINCT codprod), {LUCRO} FROM faturamento_vendas
-            WHERE codoper='S' AND {wyf}{e_fat}""", (ano, mes))
-        tmix, tlucro = cur.fetchone()
-    return {
-        "dias": _dias_uteis_meta(ano, mes),
-        "por_supervisor": por_supervisor,
-        "por_vendedor": por_vendedor,
-        "total": {"venda": float(tv), "venda_sb": float(tv), "rentabilidade": float(tlucro or 0),
-                  "clientes": int(tc or 0), "mix": int(tmix or 0), "proj_venda": None},
-    }
+        cur.execute(f"SELECT codusur, {cols} {base} AND codusur IS NOT NULL{_in_frag(escopo, 'codusur')} GROUP BY 1",
+                    (d0, d1))
+        por_vendedor = {str(int(r[0])): linha(r[1:]) for r in cur.fetchall()}
+        cur.execute(f"SELECT codsupervisor, {cols} {base} AND codsupervisor IS NOT NULL{w} GROUP BY 1", (d0, d1))
+        por_supervisor = {str(int(r[0])): {**linha(r[1:]), "nome": None} for r in cur.fetchall()}
+        cur.execute(f"SELECT {cols} {base}{w}", (d0, d1))
+        total = linha(cur.fetchone())
+    return {"dias": _dias_uteis_meta(ano, mes), "por_supervisor": por_supervisor,
+            "por_vendedor": por_vendedor, "total": total}
 
 
 # ───────────────────────── nomes de depto sintéticos (demo) ─────────────────────────
@@ -1036,15 +1015,14 @@ def metas_sugestao_historico(codusur):
                 for am, v, r, cl, mx in cur.fetchall()]
 
 
-def metas_serie(ano, mes, escopo):
-    """Realizado diário (venda) do mês pra o gráfico de série: [{data:'YYYY-MM-DD', venda}]."""
-    ano, mes = int(ano), int(mes)
-    ei = _in_frag(escopo, "codusur")
+def metas_serie(ano, mes, escopo, filiais=None):
+    """Venda por dia de saída no mês (gráfico das Metas): a soma é o realizado do total. [{data, venda}]."""
+    d0, d1 = _mes(int(ano), int(mes))
     with analytics_conn() as c:
         cur = c.cursor()
-        cur.execute(f"""SELECT data, coalesce(sum(vlatend),0) FROM pcpedc
-            WHERE extract(year FROM data)=%s AND extract(month FROM data)=%s
-              AND posicao IN ('F','L','B'){ei} GROUP BY data ORDER BY data""", (ano, mes))
+        cur.execute(f"""SELECT dtsaida, {VB} FROM faturamento_vendas
+            WHERE codoper='S' AND dtsaida BETWEEN %s AND %s{_metas_recorte(escopo, filiais)}
+            GROUP BY dtsaida ORDER BY dtsaida""", (d0, d1))
         return [{"data": d.isoformat(), "venda": float(v)} for d, v in cur.fetchall()]
 
 

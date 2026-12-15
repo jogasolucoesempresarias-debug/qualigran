@@ -139,6 +139,15 @@ vendidos em 90 dias no tipo de pedra dele) e o que parou. Instala na tela inicia
 - **Cidades**: o extrator (`projetar.py`, fora deste repositório) grava a cidade do cliente em MAIÚSCULAS e,
   quando a UF bate, pelo nome da tabela de municípios — o cadastro tinha "SaO PAULO", "IçARA".
 
+## Metas = Dashboard (15/12/2026)
+
+- **Realizado das Metas = a venda do Dashboard** (`faturamento_vendas`, data da SAÍDA). Vinha do `pcpedc` pela data do
+  pedido, e o que foi pedido num mês e saiu no outro não batia. Total e linha da filial: filial da NOTA; linha do vendedor:
+  tudo o que ele vendeu. A nota de Performance usa o mesmo número. O `pcpedc` segue gravado, mas sem tela que o leia.
+- Com meta cadastrada só em algumas filiais, o total sem filtro soma só as filiais com meta (regra do produto).
+- **"Hoje" do dado** (`provider_sql.hoje_analitico`) relê a cada minuto; antes ficava preso até o app reiniciar. O nº da
+  carga entra na chave do cache (`_cache_ns`): chegou carga, todas as telas recalculam juntas.
+
 ## Levar uma melhoria do produto para cá
 É cópia, não fork com histórico comum: aplicar à mão (patch do commit do produto) e conferir os arquivos da
 tabela acima. **Nunca copie o produto por cima**: perde o sem custo, os rótulos e os nomes reais.
