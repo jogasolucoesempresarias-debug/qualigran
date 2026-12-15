@@ -7589,13 +7589,14 @@ def api_fornecedores():
         top = max(5, min(int(request.args.get('top', 30)), 100))
     except ValueError:
         top = 30
-    key = cache_key_for_user('fornecedores:top', {'top': top})
+    sup = _supervisores_filtro()
+    key = cache_key_for_user('fornecedores:top', {'top': top, 'supervisor': _sup_cache_key(sup)})
     cached = _cache_get(key)
     if cached:
         return jsonify(cached)
 
     if CONFIG['data_source'] == 'postgres':          # modo BD: lê do banco analítico
-        rows = provider_sql.fornecedores_top(top, _rbac_sql())
+        rows = provider_sql.fornecedores_top(top, _rbac_sql_sup(sup))
     else:
         rbac = aplicar_rbac_dax()
         rbac_frag = f" && {rbac}" if rbac else ""

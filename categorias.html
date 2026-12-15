@@ -34,6 +34,14 @@
 
   /* Treemap CSS Grid puro */
   /* Shelf treemap: 3 fileiras de altura proporcional, células com largura por venda */
+  /* filtro de filial em botões, igual ao do Dashboard (15/12/2026) */
+  .filtro-filial { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 16px; margin-bottom: 14px; }
+  .filtro-filial label { font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-dim); }
+  .botoes-sup { display: flex; gap: 6px; flex-wrap: wrap; }
+  .botoes-sup button { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: .8rem; font-weight: 600; border-radius: 999px; cursor: pointer; transition: all .15s; }
+  .botoes-sup button:hover { border-color: var(--accent); color: var(--accent); }
+  .botoes-sup button.on { background: rgba(var(--accent-rgb), .15); border-color: var(--accent); color: var(--accent); }
+  .recarregando { opacity: .45; pointer-events: none; transition: opacity .15s; }
   .treemap { display: flex; flex-direction: column; gap: 4px; height: 480px; overflow: hidden; }
   .treemap-row { display: flex; gap: 4px; min-height: 0; }
   .tm-cell {
@@ -98,6 +106,9 @@
     <span class="badge-aviso">i</span> Análise por <strong>tipo de pedra</strong> (composição do material no ERP: granito, quartzo, lâmina…). Ao lado, a venda por <strong>linha</strong> (básica, importada, exótica).
   </div>
 
+  <div id="filtroFilial" class="filtro-filial hidden"><label>Filial</label><div id="botoesSup" class="botoes-sup"></div></div>
+
+  <div id="conteudo">
   <div class="blocos">
     <div class="card-bloco">
       <h3>Treemap — Departamentos (tamanho = venda, cor = participação)</h3>
@@ -128,6 +139,7 @@
       </table>
     </div>
   </div>
+  </div>
 </div>
 
 <div id="backdrop" class="backdrop" onclick="fecharDrill()"></div>
@@ -153,10 +165,39 @@ let _categorias = [];
 
 // fetchJSON vem do /static/fetch-resiliente.js (retry + backoff + timeout)
 
+// ── Filtro de filial (só admin/viewer; supervisor e vendedor já veem só o escopo deles) ──
+let _filiais = {}, _sel = [];
 async function loadMe() {
   try {
     const j = await fetchJSON('/api/me');
-  } catch (e) {}
+    if (j.role !== 'admin' && j.role !== 'viewer') return;
+    _filiais = (await fetchJSON('/api/_internal/supervisores-map')).supervisores || {};
+    if (Object.keys(_filiais).length < 2) return;
+    desenharFiliais();
+    document.getElementById('filtroFilial').classList.remove('hidden');
+  } catch (e) { /* sem a lista: a tela segue com a empresa toda */ }
+}
+function desenharFiliais() {
+  const cods = Object.keys(_filiais).sort((a, b) => (_filiais[a].nome || '').localeCompare(_filiais[b].nome || ''));
+  document.getElementById('botoesSup').innerHTML =
+    `<button class="${_sel.length ? '' : 'on'}" onclick="filtrarFilial('')">Todas</button>` +
+    cods.map(c => `<button class="${_sel.includes(c) ? 'on' : ''}" onclick="filtrarFilial('${c}')">${_filiais[c].nome || ('Filial ' + c)}</button>`).join('');
+}
+// liga/desliga a filial (dá para somar mais de uma); "Todas" limpa
+function filtrarFilial(cod) {
+  _sel = !cod ? [] : _sel.includes(cod) ? _sel.filter(c => c !== cod) : [..._sel, cod];
+  desenharFiliais();
+  recarregar();
+}
+const comFilial = url => _sel.length ? url + (url.includes('?') ? '&' : '?') + 'supervisor=' + _sel.join(',') : url;
+const nomesFiliais = () => _sel.map(c => (_filiais[c] || {}).nome || c).join(' + ');
+let _pedido = 0;      // trocou de filial antes da resposta: só a última vale
+async function recarregar() {
+  const n = ++_pedido, box = document.getElementById('conteudo');
+  box.classList.add('recarregando');
+  try { await Promise.all([loadCategorias(n), loadFornecedores(n)]); }
+  catch (e) { if (n === _pedido) document.getElementById('tbody').innerHTML = '<tr><td colspan="7" style="color:var(--red)">Não foi possível carregar. Tente de novo.</td></tr>'; }
+  finally { if (n === _pedido) box.classList.remove('recarregando'); }
 }
 
 function corParticipacao(share) {
@@ -227,15 +268,17 @@ function renderTabela(cats) {
   document.getElementById('tabela_total').textContent = NUM.format(cats.length);
 }
 
-async function loadCategorias() {
-  const d = await fetchJSON('/api/categorias');
+async function loadCategorias(n = _pedido) {
+  const d = await fetchJSON(comFilial('/api/categorias'));
+  if (n !== _pedido) return;
   _categorias = d.categorias || [];
   renderTreemap(_categorias);
   renderTabela(_categorias);
 }
 
-async function loadFornecedores() {
-  const d = await fetchJSON('/api/fornecedores?top=10');
+async function loadFornecedores(n = _pedido) {
+  const d = await fetchJSON(comFilial('/api/fornecedores?top=10'));
+  if (n !== _pedido) return;
   const fs = (d.fornecedores || []).slice().sort((a,b)=>b.venda-a.venda);
   if (_chart) _chart.destroy();
   _chart = new Chart(document.getElementById('chartFornecedores'), {
@@ -258,12 +301,12 @@ async function abrirDrillCategoria(codepto, nome) {
     try { _nomesVend = (await fetchJSON('/api/_internal/vendedores-map')).vendedores || {}; } catch (e) {}
   }
   document.getElementById('drill_titulo').textContent = nome || 'Categoria';
-  document.getElementById('drill_meta').textContent = `Top 30 clientes · CODEPTO=${codepto}`;
+  document.getElementById('drill_meta').textContent = `Top 30 clientes · 12 meses${_sel.length ? ' · ' + nomesFiliais() : ''}`;
   document.getElementById('drill_body').innerHTML = '<div style="color:var(--text-dim)">Carregando...</div>';
   document.getElementById('drillPanel').classList.add('open');
   document.getElementById('backdrop').classList.add('show');
   try {
-    const d = await fetchJSON(`/api/categorias/${codepto}/clientes?limit=30`);
+    const d = await fetchJSON(comFilial(`/api/categorias/${codepto}/clientes?limit=30`));
     const rows = d.rows || [];
     document.getElementById('drill_body').innerHTML = `
       <div style="margin-bottom:10px;font-size:0.78rem;color:var(--text-dim);">${rows.length} clientes</div>
