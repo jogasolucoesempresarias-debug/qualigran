@@ -179,13 +179,6 @@
   .hidden { display: none !important; }
   /* um time só: o filtro de supervisor some e sobrava a faixa "Sem filtro — visão geral" vazia */
   html.um-supervisor #filtroBar { display: none !important; }
-  /* poucas filiais: botões em vez da caixa de busca (13/12/2026, "botão nas filiais fica intuitivo") */
-  .botoes-sup { display: flex; gap: 6px; flex-wrap: wrap; }
-  .botoes-sup button { padding: 7px 14px; background: var(--surface2); border: 1px solid var(--border); color: var(--text);
-    font: inherit; font-size: .8rem; font-weight: 600; border-radius: 999px; cursor: pointer; transition: all .15s; }
-  .botoes-sup button:hover { border-color: var(--accent); color: var(--accent); }
-  .botoes-sup button.on { background: rgba(var(--accent-rgb), .15); border-color: var(--accent); color: var(--accent); }
-  #filtroBar.com-botoes #inputSup, #filtroBar.com-botoes #btnLimparFiltro, #filtroBar.com-botoes #chipsSup { display: none !important; }
   .vend-sec h4 { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--text-dim); margin: 4px 0 8px; }
   .vend-sec + .vend-sec { margin-top: 18px; }
   .vend-sec td.desc { font-size: .78rem; }
@@ -204,6 +197,7 @@
 
   <div class="top-bar" data-joga-header data-titulo="JOGA Analytics"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div id="bannerErro" class="banner-aviso hidden">
     <span id="bannerErroMsg">Dados em atualização. Tente em alguns minutos.</span>
@@ -216,7 +210,6 @@
       <label for="inputSup">Supervisor (time)</label>
       <input id="inputSup" list="dlSup" placeholder="Digite e selecione um supervisor…" autocomplete="off">
       <datalist id="dlSup"></datalist>
-      <div id="botoesSup" class="botoes-sup" hidden></div>
       <button id="btnLimparFiltro" class="btn-sm" style="display:none;">Limpar filtros</button>
     </div>
     <div id="chipsSup" class="chips"><span class="chips-empty">Sem filtro — visão geral (empresa toda)</span></div>
@@ -415,27 +408,7 @@ async function loadSupervisoresMap() {
     dl.innerHTML = Object.entries(_supMap)
       .sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
       .map(([cod, v]) => `<option value="${(v.nome || ('Time ' + cod))} (${cod})">`).join('');
-    montarBotoesSup();
   } catch (e) { console.warn('supervisores-map:', e); }
-}
-
-// Até 8 filiais: botões liga/desliga no lugar da caixa de busca. Mais que isso, fica a busca.
-function montarBotoesSup() {
-  const cods = Object.keys(_supMap);
-  if (!cods.length || cods.length > 8) return;
-  document.getElementById('filtroBar').classList.add('com-botoes');
-  document.getElementById('botoesSup').hidden = false;
-  desenharBotoesSup();
-}
-function desenharBotoesSup() {
-  const box = document.getElementById('botoesSup');
-  if (box.hidden) return;
-  const cods = Object.keys(_supMap).sort((a, b) => (_supMap[a].nome || '').localeCompare(_supMap[b].nome || ''));
-  box.innerHTML = `<button class="${_supSelecionados.length ? '' : 'on'}" onclick="limparFiltros()">Todas</button>` +
-    cods.map(c => `<button class="${_supSelecionados.includes(c) ? 'on' : ''}" onclick="alternarSup('${c}')">${_supMap[c].nome || ('Time ' + c)}</button>`).join('');
-}
-function alternarSup(cod) {
-  if (_supSelecionados.includes(String(cod))) removerSup(cod); else adicionarSup(cod);
 }
 
 function _filtroParam() {
@@ -458,7 +431,6 @@ function rotularPeriodo() {
 }
 
 function renderChips() {
-  desenharBotoesSup();
   const box = document.getElementById('chipsSup');
   const btn = document.getElementById('btnLimparFiltro');
   if (!_supSelecionados.length) {
@@ -867,6 +839,8 @@ async function carregarTudo(retry) {
   try {
     await loadMe();
     await Promise.allSettled([loadVendedoresMap(), loadSupervisoresMap()]);
+    if (!Filial.ativo()) _supSelecionados = await Filial.montar({ multi: true, esconder: ['#filtroBar'], nota: Filial.DA_NOTA,
+      aoMudar: cods => { _supSelecionados = cods; return recarregarDados(); } });
     const resultados = await Promise.allSettled([
       loadKpis(), loadSerie(), loadYoy(), loadTopDeptos(), loadTopVendedores(), loadTop()
     ]);

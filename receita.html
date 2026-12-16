@@ -83,6 +83,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Receita"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="filtros">
     <div><label>Período</label><select id="f_periodo"></select></div>
@@ -181,6 +182,7 @@ async function init() {
     document.getElementById('f_periodo').value = '2anos';
     ['box_de', 'box_ate'].forEach(b => document.getElementById(b).classList.add('hidden'));
     extra.cliente = null; extra.clienteNome = ''; extra.uf = null;
+    Filial.marcar([]);
     carregar();
   };
   const [geo, mun] = await Promise.all([fetch('/static/geo/uf.geojson').then(r => r.json()), fetch('/static/geo/municipios.json').then(r => r.json())]);
@@ -188,6 +190,9 @@ async function init() {
   document.getElementById('loading').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
   montarMapas();
+  const ini = await Filial.montar({ esconder: ['#f_filial'], nota: Filial.DA_NOTA,
+    aoMudar: cods => { document.getElementById('f_filial').value = cods[0] || ''; return carregar(); } });
+  document.getElementById('f_filial').value = ini[0] || '';
   carregar();
 }
 

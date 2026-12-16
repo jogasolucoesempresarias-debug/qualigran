@@ -139,6 +139,25 @@ vendidos em 90 dias no tipo de pedra dele) e o que parou. Instala na tela inicia
 - **Cidades**: o extrator (`projetar.py`, fora deste repositório) grava a cidade do cliente em MAIÚSCULAS e,
   quando a UF bate, pelo nome da tabela de municípios — o cadastro tinha "SaO PAULO", "IçARA".
 
+## Data da venda = EMISSÃO, e botão de filial em toda aba (16/12/2026)
+
+- **Data da venda = emissão da nota** (`DATA_VENDA` no `redsis.py` do extrator, fora deste repositório), como no relatório
+  "Ranking de vendas" do ERP, com que a empresa compara o painel. Antes era a data de saída (a do Tableau): nota emitida
+  hoje com saída marcada para o fim do mês só aparecia no fim do mês. `faturamento_vendas.dtsaida` guarda essa data (o nome
+  da coluna vem do produto). Emissão com ano absurdo cai para a saída.
+- **Cada nota soma o cabeçalho** (produto + seguro + outras despesas): a diferença de arredondamento vai para o maior item.
+- **Nota sem vendedor ou sem o NOME dele = SEM VENDEDOR (código 0)**, a linha em branco do relatório. Aparece no ranking de
+  Vendedores (a soma fecha com a venda), mas não entra em nota, média da equipe nem alerta. O ranking de um período inclui
+  quem vendeu nele mesmo que já tenha saído.
+- Continuam fora da venda: **frete** (regra da empresa) e nota para o próprio grupo.
+- **Botões de filial: `static/filial.js`**, o mesmo componente nas 15 abas do Comercial e nas 4 do Financeiro com filial (a DRE não
+  tem: os custos estão lançados na Matriz). A filial escolhida fica lembrada ao trocar de aba (`sessionStorage`, limpa no
+  login). Só admin e leitura; supervisor segue com o filtro da tela. A barra diz o que "filial" significa ali: a da NOTA
+  (Dashboard, Receita, Metas, Categorias, Curva ABC), a do vendedor DONO DO CLIENTE (Carteira, Mix, Radar, Tendências,
+  Gerencial, Recuperação, Tratativas, Evolução) ou a do VENDEDOR (Vendedores, Performance). Tela nova: `Filial.montar(...)`.
+- **Mix**: filial e vendedor filtram no servidor, na lista inteira (antes só as 200 linhas da tela).
+- **Gerencial**: CSV e PDF saem com a filial ou o vendedor aberto na tela.
+
 ## Metas = Dashboard (15/12/2026)
 
 - **Realizado das Metas = a venda do Dashboard** (`faturamento_vendas`, data da SAÍDA). Vinha do `pcpedc` pela data do

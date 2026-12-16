@@ -78,6 +78,7 @@
 
   <div class="top-bar" data-joga-header data-titulo="Vendedores"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="filtros-card">
     <div class="ff"><div id="selPeriodoV"></div></div>
@@ -219,6 +220,7 @@ function drawChart(id, cfg) {
 }
 
 async function loadVendedores() {
+  Filial.marcar(_filtros.supervisor ? [_filtros.supervisor] : []);
   const params = new URLSearchParams({
     tipovend: _filtros.tipovend,
     incluir_internos: _filtros.internos ? 'true' : 'false',
@@ -469,7 +471,7 @@ function aplicarFiltros() {
   _filtros.uf = document.getElementById('filt_uf').value;
   _filtros.codusur = document.getElementById('filt_vendedor').value;
   _filtros.internos = document.getElementById('filt_internos').checked;
-  loadVendedores();
+  return loadVendedores();
 }
 
 function exportarPDF() {
@@ -521,6 +523,9 @@ async function carregarTudo() {
   try {
     await loadMe();
     await loadSupervisores();   // popula _supMap antes do dropdown
+    const ini = await Filial.montar({ esconder: ['#filt_supervisor'], nota: Filial.DO_VENDEDOR,
+      aoMudar: cods => { document.getElementById('filt_supervisor').value = cods[0] || ''; return aplicarFiltros(); } });
+    if (ini.length) { document.getElementById('filt_supervisor').value = ini[0]; _filtros.supervisor = ini[0]; }
     await loadVendedores();
     document.getElementById('loading').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');

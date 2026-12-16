@@ -112,6 +112,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Curva ABC"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="regua" id="regua">
     <strong id="r_escopo">Seu time</strong> — produtos ranqueados pela <strong>venda líquida</strong> · <strong id="r_periodo">últimos 12 meses</strong>
@@ -342,7 +343,7 @@ function onSupChange() {
     if (!v || String(v.codsupervisor) !== _supSel) { _vendSel = ''; document.getElementById('filt_vend').value = ''; }
   }
   repopularVendDatalist();
-  carregar();
+  return carregar();
 }
 function onVendChange() { _vendSel = extrairCodigo(document.getElementById('filt_vend').value); carregar(); }
 
@@ -390,6 +391,7 @@ function limparTudo() {
   document.getElementById('f_depto').value = '';
   const tinhaEscopo = _supSel || _vendSel || _cliSel;
   _supSel = ''; _vendSel = ''; _cliSel = '';
+  Filial.marcar([]);
   repopularVendDatalist();
   if (tinhaEscopo) carregar(); else onFiltroTela();
 }
@@ -676,6 +678,9 @@ function fecharDrill() {
 (async () => {
   await loadMe();
   await loadScopeMaps();
+  const ini = await Filial.montar({ esconder: ['#filt_sup'], nota: Filial.DA_NOTA,
+    aoMudar: cods => { document.getElementById('filt_sup').value = cods[0] || ''; return onSupChange(); } });
+  if (ini.length) { document.getElementById('filt_sup').value = _supSel = ini[0]; repopularVendDatalist(); }
   await carregar();
   document.getElementById('loading').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');

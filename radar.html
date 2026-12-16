@@ -135,6 +135,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Radar de Produtos"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <!-- ───────── VIEW BOARD (Nível 1) ───────── -->
   <div id="viewBoard">
@@ -437,7 +438,7 @@ function onSupChange() {
     if (!v || String(v.codsupervisor) !== _supSel) { _vendSel = ''; document.getElementById('filt_vend').value = ''; }
   }
   repopularVendDatalist();
-  atualizarEscopo();
+  return atualizarEscopo();
 }
 function onVendChange() {
   _vendSel = extrairCodigo(document.getElementById('filt_vend').value);
@@ -445,6 +446,7 @@ function onVendChange() {
 }
 function limparEscopo() {
   _supSel = ''; _vendSel = ''; _fornecSel = '';
+  Filial.marcar([]);
   document.getElementById('filt_sup').value = '';
   document.getElementById('filt_vend').value = '';
   document.getElementById('filt_fornec').value = '';
@@ -466,7 +468,8 @@ function onFornecChange() {
   _fornecSel = extrairCodigo(document.getElementById('filt_fornec').value);
   atualizarEscopo();
 }
-function atualizarEscopo() {
+function atualizarEscopo() { rotularEscopo(); return recarregarTudo(); }
+function rotularEscopo() {
   const info = document.getElementById('escopoInfo');
   const btn = document.getElementById('btnLimparEscopo');
   const partes = [];
@@ -475,7 +478,6 @@ function atualizarEscopo() {
   if (_fornecSel) partes.push('Fornecedor: ' + (_fornecMap[_fornecSel] || _fornecSel));
   if (partes.length) { info.textContent = '▣ ' + partes.join(' · '); info.classList.remove('hidden'); btn.style.display = ''; }
   else { info.classList.add('hidden'); btn.style.display = 'none'; }
-  recarregarTudo();
 }
 
 let _me = null;
@@ -741,11 +743,12 @@ function voltarBoard() {
 }
 
 function recarregarTudo() {
-  loadBoard();
+  const board = loadBoard();
   if (!document.getElementById('viewProduto').classList.contains('hidden') && window._codprodAtual)
     abrirProduto(window._codprodAtual);
   if (!document.getElementById('viewCliente').classList.contains('hidden') && window._codcliAtual)
     abrirCliente(window._codcliAtual);
+  return board;
 }
 
 function exportar(fmt) {
@@ -971,6 +974,9 @@ function fecharDrill() {
 (async () => {
   await loadMe();
   await Promise.all([loadScopeMaps(), loadFornecedores()]);
+  const ini = await Filial.montar({ esconder: ['#filt_sup'], nota: Filial.DO_DONO,
+    aoMudar: cods => { document.getElementById('filt_sup').value = cods[0] || ''; return onSupChange(); } });
+  if (ini.length) { document.getElementById('filt_sup').value = _supSel = ini[0]; repopularVendDatalist(); rotularEscopo(); }
   await loadBoard();
   document.getElementById('loading').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');

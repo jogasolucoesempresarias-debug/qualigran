@@ -87,6 +87,7 @@
 <div class="dashboard">
   <div class="top-bar" data-joga-header data-titulo="JOGA Analytics"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div id="bannerErro" class="banner-aviso hidden">
     <span id="bannerErroMsg">Dados em atualização. Tente em alguns minutos.</span>
@@ -557,6 +558,9 @@ async function init() {
       } catch (e) {}
     }
   } catch (e) {}
+  const comNome = cods => cods.map(c => ({ cod: c, nome: Filial.nome(c) }));
+  _supsSel = comNome(await Filial.montar({ multi: true, esconder: ['#ffSup'], nota: Filial.DA_NOTA,
+    aoMudar: cods => { _supsSel = comNome(cods); return carregar(true); } }));
   await carregar();
 }
 init();

@@ -17,6 +17,7 @@
 <div class="pagina">
   <div class="top-bar" data-joga-header data-titulo="Contas a receber"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
   <div class="contexto"><span><b>O que vai entrar, quando e de quem?</b> Títulos a receber que ainda não venceram. O que já venceu está em
     <a href="/financeiro/inadimplencia" style="color:var(--accent)">Inadimplência</a>.</span>
     <span id="ctxHoje" class="mono"></span></div>
@@ -170,12 +171,16 @@ document.querySelectorAll('#abasQ button').forEach(b => b.onclick = () => {
   try {
     const o = await FIN.api('/financeiro/api/opcoes');
     document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    const ini = await Filial.montar({ lista: o.filiais, esconder: ['#fFilial'], antes: '.filtros', nota: 'Filial do título',
+      aoMudar: cods => { document.getElementById('fFilial').value = cods[0] || ''; return carregar(); } });
+    document.getElementById('fFilial').value = ini[0] || '';
     document.getElementById('fVend').insertAdjacentHTML('beforeend', o.vendedores.map(v => `<option value="${v.cod}">${FIN.esc(v.nome)}</option>`).join(''));
     document.getElementById('fCobr').insertAdjacentHTML('beforeend', o.cobrancas.map(c => `<option value="${FIN.esc(c)}">${FIN.esc(c)}</option>`).join(''));
     busca = FIN.buscaPessoa(document.getElementById('fCliente'), o.pessoas.filter(x => x.cliente), cod => { CLIENTE = cod; carregar(); });
   } catch (e) { /* filtros são opcionais */ }
   document.getElementById('btnLimpar').onclick = () => {
     ['fFilial', 'fVend', 'fCobr'].forEach(id => { document.getElementById(id).value = ''; });
+    Filial.marcar([]);
     if (busca && CLIENTE) busca.limpar(); else carregar();
   };
   carregar();

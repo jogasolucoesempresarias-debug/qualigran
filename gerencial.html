@@ -101,6 +101,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Gerencial — Cobertura de Carteira"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div id="banner" class="banner hidden" onclick="filtrarAbaixo()"></div>
 
@@ -210,7 +211,9 @@ async function carregar() {
     document.getElementById('app').classList.remove('hidden');
     document.getElementById('loading').classList.add('hidden');
     renderBanner();
-    render();
+    // filial escolhida nos botões: abre direto nela (e continua nela ao trocar a janela de dias)
+    const f = Number(Filial.atual()[0]);
+    if (f && _data.times.some(t => t.id === f)) irTime(f); else render();
   } catch(e) {
     document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro ao carregar: ' + e + '</div>';
   }
@@ -270,6 +273,9 @@ function filtrarAbaixo() {
 }
 
 function render() {
+  const v = _scope.level === 'vendedor' ? _data.vendedores.find(x => x.id === _scope.id) : null;
+  const fil = _scope.level === 'time' ? (_scope.id ?? 'sem') : (v ? (v.codsupervisor ?? 'sem') : '');
+  Filial.marcar(fil === '' ? [] : [fil]);
   const bl = document.getElementById('btnLimpeza');
   if (bl) bl.classList.toggle('hidden', _scope.level === 'empresa');
   renderBreadcrumb();
@@ -498,11 +504,14 @@ function baixarLimpeza() {
 }
 
 function exportar(fmt) {
-  window.location.href = `/api/gerencial/cobertura/${fmt}?coberto_dias=${_coberto}`;
+  // o arquivo sai com o que está na tela: a filial ou o vendedor aberto
+  const p = _scope.id == null ? '' : _scope.level === 'vendedor' ? `&codusur=${_scope.id}` : _scope.level === 'time' ? `&codsupervisor=${_scope.id}` : '';
+  window.location.href = `/api/gerencial/cobertura/${fmt}?coberto_dias=${_coberto}${p}`;
 }
 
 (async function init(){
   await loadMe();
+  await Filial.montar({ nota: Filial.DO_DONO, aoMudar: cods => cods.length ? irTime(Number(cods[0])) : irEmpresa() });
   await carregar();
 })();
 </script>

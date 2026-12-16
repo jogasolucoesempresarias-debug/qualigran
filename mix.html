@@ -96,6 +96,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Mix Abandonado"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div style="margin-bottom:10px;color:var(--text-dim);font-size:0.78rem;">
     Clientes que compraram um <strong>departamento</strong> nos últimos 12 meses, NÃO compraram nos últimos <strong id="dias_subt">60</strong> dias
@@ -130,7 +131,7 @@
       <datalist id="lista_times"></datalist>
     </div>
     <div class="ff">
-      <label>Vendedor (filtro local)</label>
+      <label>Vendedor</label>
       <input list="lista_vendedores" id="filt_vend" placeholder="Todos · digite pra filtrar" oninput="filtrarTabelaDeb()" onchange="filtrarTabela()">
       <datalist id="lista_vendedores"></datalist>
     </div>
@@ -524,30 +525,37 @@ function repopularVendedorCascata() {
 }
 
 async function loadMix() {
-  document.getElementById('loading').classList.remove('hidden');
-  document.getElementById('app').classList.add('hidden');
+  const app = document.getElementById('app');
+  app.style.opacity = '.45';            // recarga: a tela fica, só esmaece
   const dias = document.getElementById('filt_dias').value;
   const depto = extrairCodigo(document.getElementById('filt_depto').value);
   const fornec = extrairCodigo(document.getElementById('filt_fornec').value);
   const params = new URLSearchParams({ dias, limit: 200 });
+  const time = extrairCodigo(document.getElementById('filt_time').value), vend = extrairCodigo(document.getElementById('filt_vend').value);
+  if (time) params.set('time', time);
+  if (vend) params.set('vendedor', vend);
+  const meu = _recorteLido = _recorte();
   if (depto) params.set('codepto', depto);
   if (fornec) params.set('fornecedor', fornec);
 
   try {
     const d = await fetchJSON('/api/mix/abandonado?' + params.toString());
+    if (meu !== _recorteLido) return;              // trocou de filial antes da resposta
     _rows = d.rows || [];
     _totalBackend = d.total;
     _totais = d.totais || null;
     document.getElementById('dias_subt').textContent = dias;
     document.getElementById('tabela_info_txt').innerHTML =
-      '<strong id="tabela_total">0</strong> pares · mostrando primeiros 200';
+      `<strong id="tabela_total">0</strong> pares${d.total > _rows.length ? ` de ${NUM.format(d.total)} · mostrando os primeiros` : ''}`;
     renderKpis(_rows, _totalBackend, _totais);
     renderTabela(_rows);
     document.getElementById('loading').classList.add('hidden');
-    document.getElementById('app').classList.remove('hidden');
+    app.classList.remove('hidden');
   } catch (e) {
+    app.classList.add('hidden');
+    document.getElementById('loading').classList.remove('hidden');
     document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro: ' + e.message + '</div>';
-  }
+  } finally { if (meu === _recorteLido) app.style.opacity = ''; }
 }
 
 function renderKpis(rows, totalBackend, totais) {
@@ -621,38 +629,17 @@ function renderTabela(rows) {
 let _filtroDeb = null;
 function filtrarTabelaDeb() { clearTimeout(_filtroDeb); _filtroDeb = setTimeout(filtrarTabela, 300); }
 
+// Filial e vendedor filtram no servidor, sobre a lista INTEIRA (16/12/2026). Antes peneiravam só as 200 linhas
+// carregadas: com filial escolhida, os cartões somavam uma parte da lista.
+const _recorte = () => extrairCodigo(document.getElementById('filt_time').value) + '|' + extrairCodigo(document.getElementById('filt_vend').value);
+let _recorteLido = '|';
 function filtrarTabela() {
-  // Busca de cliente controla a tabela (server-side sobre a lista completa) — filtros locais não se aplicam.
-  if (buscaAtiva()) return;
-  const vRaw = document.getElementById('filt_vend').value;
-  const vCod = extrairCodigo(vRaw);
-  const vNome = vRaw.toLowerCase();
-  const tRaw = document.getElementById('filt_time').value;
-  const tCod = extrairCodigo(tRaw);
-
-  const filt = _rows.filter(r => {
-    // Vendedor: por código exato (se digitou cod) OU por substring no nome
-    let vendedor_ok = true;
-    if (vRaw) {
-      if (vCod) vendedor_ok = String(r.codusur) === vCod;
-      else vendedor_ok = (r.vendedor || '').toLowerCase().includes(vNome);
-    }
-    // Time: filtra via lookup
-    let time_ok = true;
-    if (tCod) {
-      const v = _vendedoresMap[String(r.codusur)];
-      time_ok = v && String(v.codsupervisor) === tCod;
-    }
-    return vendedor_ok && time_ok;
-  });
-  const semFiltro = !vRaw && !tCod;
-  renderKpis(filt, _totalBackend, semFiltro ? _totais : null);
-  renderTabela(filt);
+  if (buscaAtiva() || _recorte() === _recorteLido) return;   // cliente escolhido manda; texto solto não dispara
+  loadMix();
 }
 
 function aplicar() {
-  if (_clienteSel != null) carregarClienteNoBoard(_clienteSel);  // mantém o cliente escolhido
-  else loadMix();
+  return _clienteSel != null ? carregarClienteNoBoard(_clienteSel) : loadMix();   // mantém o cliente escolhido
 }
 
 function limparFiltros() {
@@ -663,6 +650,7 @@ function limparFiltros() {
   document.getElementById('filt_vend').value = '';
   document.getElementById('filt_busca').value = '';
   _clienteSel = null;
+  Filial.marcar([]);
   fecharCliDrop();
   repopularVendedorCascata();   // volta a lista de vendedores pra completa
   loadMix();                    // recarrega server-side (dias/depto/fornec)
@@ -672,6 +660,10 @@ async function carregar() {
   try {
     await loadMe();
     await Promise.all([loadDeptos(), loadFornecedores(), loadVendedoresMap(), loadTimesMap()]);
+    const ini = await Filial.montar({ esconder: ['#filt_time'], nota: Filial.DO_DONO,
+      aoMudar: cods => { document.getElementById('filt_time').value = cods[0] || ''; document.getElementById('filt_vend').value = '';
+                         repopularVendedorCascata(); return aplicar(); } });
+    if (ini.length) { document.getElementById('filt_time').value = ini[0]; repopularVendedorCascata(); }
     await loadMix();
   } catch (e) {
     document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro: ' + e.message + '</div>';

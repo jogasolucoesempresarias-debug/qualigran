@@ -5568,6 +5568,17 @@ def _gerencial_nao_pessoas(niveis):
     return ids
 
 
+def _gerencial_clientes_recorte():
+    """Clientes do escopo, recortados pela filial (?codsupervisor=) ou vendedor (?codusur=) aberto na tela:
+    CSV e PDF saem com o que a pessoa está vendo. Código de fora do escopo devolve vazio."""
+    clientes = _carteira_no_escopo()
+    for arg, campo in (('codusur', 'codusur'), ('codsupervisor', 'codsupervisor')):
+        v = (request.args.get(arg) or '').strip()
+        if v.lstrip('-').isdigit():
+            clientes = [c for c in clientes if c.get(campo) == int(v)]
+    return clientes
+
+
 def _cobertura_csv_linhas(niveis):
     """Gera as linhas do CSV de cobertura (empresa + cada time + cada vendedor, com faixas)."""
     faixas = [chave for chave, _, _ in cob.FAIXAS]
@@ -5641,7 +5652,7 @@ def api_gerencial_cobertura_csv():
     """Export CSV do placar completo (empresa + times + RCAs + faixas)."""
     from datetime import date as _date
     coberto_dias = _coberto_dias_arg()
-    clientes = _carteira_no_escopo()
+    clientes = _gerencial_clientes_recorte()
     niveis = cob.agregar_niveis(clientes, coberto_dias=coberto_dias)
 
     def gerar():
@@ -5740,7 +5751,7 @@ def api_gerencial_cobertura_pdf():
     from datetime import date as _date
     coberto_dias = _coberto_dias_arg()
     limiar_pct = _cobertura_limiar_pct()
-    clientes = _carteira_no_escopo()
+    clientes = _gerencial_clientes_recorte()
     niveis = cob.agregar_niveis(clientes, coberto_dias=coberto_dias)
     pdf = _gerar_pdf_cobertura(niveis, coberto_dias, limiar_pct)
     nome = f"cobertura_gerencial_{coberto_dias}d_{_date.today().isoformat()}.pdf"
@@ -6666,7 +6677,9 @@ def _montar_ranking_vendedores(atual, anterior_idx, metricas_idx, key):
         v_meta = vmap.get(str(cu))
         if not v_meta:
             continue  # vendedor sem cadastro em PCUSUARI ou bloqueado pelos técnicos
-        if v_meta.get('bloqueio') == 'S':
+        # Modo BD: 'S' = sem venda há 12 meses (ou o "SEM VENDEDOR"). Quem aqui está VENDEU no período da tela, e tirar
+        # a linha fazia a soma dos vendedores ficar menor que a venda do período (16/12/2026: bater com o relatório).
+        if v_meta.get('bloqueio') == 'S' and CONFIG['data_source'] != 'postgres':
             continue
         venda_atual = r.get('VendaLiq') or 0
         venda_ant = (anterior_idx.get(cu, {}).get('VendaLiqAnt')) or 0
@@ -6730,7 +6743,7 @@ def _carregar_ranking_vendedores(role=None, codusur=None, codsupervisor=None, pe
         rbac_sups = _como_lista_supervisores(codsupervisor)
 
     key = ':'.join([
-        'multpel', 'vendedores:ranking:v4',  # v4: base sem os excluídos (21/10/2026); v3: cobertura = régua única (29/09/2026); v2: régua de cadastro
+        'multpel', 'vendedores:ranking:v5',  # v4: base sem os excluídos (21/10/2026); v3: cobertura = régua única (29/09/2026); v2: régua de cadastro
         f"role={role or 'anon'}",
         f"usur={codusur if codusur is not None else '-'}",
         f"supv={','.join(str(s) for s in rbac_sups) if rbac_sups else '-'}",
@@ -6993,7 +7006,8 @@ FILTER(PCUSUARI, PCUSUARI[CODUSUR] = {int(codusur)})"""
 def _taxa_comparavel(r):
     """Entra na média da equipe só quem tem carteira própria de tamanho mínimo — senão um RCA
     de balcão com 1 cliente (0% ou 100%) puxa a média do time."""
-    return r.get('taxa_positivacao') is not None and not r.get('positivacao_amostra_pequena')
+    return (r.get('taxa_positivacao') is not None and not r.get('positivacao_amostra_pequena')
+            and (r.get('codusur') or 0) > 0)            # 0 = SEM VENDEDOR: não é gente
 
 
 def _comparativo_equipe(codusur, sua_taxa):
@@ -7766,6 +7780,8 @@ def api_mix_abandonado():
         full = _mix_abandonado_rows(dias, codepto, fornecedor)
         _cache_set(key, {'ok': True, 'dias': dias, 'total': len(full), 'rows': full}, 'dax_agregado')
 
+    # filial e vendedor recortam a lista INTEIRA: cartões, total e as linhas da tela saem do mesmo recorte
+    full = _mix_aplicar_filtros_locais(full, request.args.get('vendedor'), request.args.get('time'), None)
     total = len(full)
     totais = _mix_totais(full)
     if codcli or busca:

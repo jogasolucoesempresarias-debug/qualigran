@@ -117,6 +117,7 @@
     erro.classList.remove('show');
   }
 
+  try { sessionStorage.removeItem('joga:filial'); } catch (e) {}   // a filial lembrada é de quem estava logado
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearError();

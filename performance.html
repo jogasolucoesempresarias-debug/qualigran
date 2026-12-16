@@ -59,6 +59,7 @@
 <div class="dashboard">
   <div class="top-bar" data-joga-header data-titulo="Performance Comercial"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="card">
     <p class="regua" id="regua">Carregando…</p>
@@ -140,7 +141,7 @@ function render() {
   const times = [...new Map(doUniv.filter(l => l.codsupervisor != null)
     .map(l => [String(l.codsupervisor), l.time || `Time ${l.codsupervisor}`])).entries()]
     .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
-  if (_time && !times.some(([c]) => c === _time)) _time = '';
+  if (_time && !Filial.ativo() && !times.some(([c]) => c === _time)) _time = '';
   document.getElementById('filtroTime').classList.toggle('hidden', times.length < 2);
   document.getElementById('f_time').innerHTML = `<option value="">Todos os times</option>` +
     times.map(([c, n]) => `<option value="${esc(c)}" ${c === _time ? 'selected' : ''}>${esc(n)}</option>`).join('');
@@ -163,7 +164,7 @@ function render() {
     <td class="num"><span class="nota ${cor(l.nota, l.parcial)}">${l.nota == null ? '—' : dec(l.nota, 1)}</span>
       ${l.parcial ? `<div><span class="selo" title="Falta: ${esc(l.faltando.join(', '))}">parcial · ${pct(l.peso_medido)} do peso</span></div>` : ''}</td>
     ${IND.map(([k]) => celula(l, k)).join('')}
-  </tr>`).join('') || `<tr><td colspan="9" class="small" style="text-align:center;padding:18px;">Nenhum vendedor com nota neste universo.</td></tr>`;
+  </tr>`).join('') || `<tr><td colspan="9" class="small" style="text-align:center;padding:18px;">Nenhum vendedor com nota neste filtro.</td></tr>`;
 }
 
 function setUniv(u) { _univ = u; render(); }
@@ -203,7 +204,11 @@ async function carregar() {
   }
 }
 
-carregar();
+(async () => {
+  const ini = await Filial.montar({ esconder: ['#filtroTime'], nota: Filial.DO_VENDEDOR, aoMudar: cods => setTime(cods[0] || '') });
+  _time = ini[0] || '';
+  carregar();
+})();
 carregarPesos();
 </script>
 </body>

@@ -109,6 +109,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Tratativas"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="controls">
     <span class="ctrl-label">Período</span>
@@ -216,12 +217,13 @@ const F = { dias: params.get('dias') || '60', supervisor: params.get('supervisor
 let _d = null, _cSem = null, _cConv = null;
 
 function qs() { const p = new URLSearchParams(); Object.entries(F).forEach(([k, v]) => { if (v !== '' && !(k === 'dias' && v === '60')) p.set(k, v); }); return p.toString(); }
-function navegar() { history.replaceState(null, '', '/tratativas' + (qs() ? '?' + qs() : '')); carregar(); }
-function setFiltro(k, v) { F[k] = String(v); navegar(); }
+function navegar() { history.replaceState(null, '', '/tratativas' + (qs() ? '?' + qs() : '')); return carregar(); }
+function setFiltro(k, v) { F[k] = String(v); return navegar(); }
 function limpar() { F.supervisor = ''; F.autor = ''; navegar(); }
 function irAutor(id) { F.autor = (String(id) === F.autor) ? '' : String(id); navegar(); }
 
 async function carregar() {
+  Filial.marcar(F.supervisor ? [F.supervisor] : []);
   try {
     _d = await fetchJSON('/api/tratativas?' + qs());
     if (!_d.ok) throw new Error(_d.error || 'falha');
@@ -406,7 +408,12 @@ async function abrirCliente(codcli) {
 function fecharDrawer() { document.getElementById('drawer').classList.add('hidden'); document.getElementById('drawerBg').classList.add('hidden'); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharDrawer(); });
 
-carregar();
+(async () => {
+  const ini = await Filial.montar({ esconder: ['#selTime', '#lblTime'], nota: Filial.DO_DONO, inicial: F.supervisor ? [F.supervisor] : [],
+    aoMudar: cods => setFiltro('supervisor', cods[0] || '') });
+  F.supervisor = ini[0] || '';
+  carregar();
+})();
 </script>
 </body>
 </html>

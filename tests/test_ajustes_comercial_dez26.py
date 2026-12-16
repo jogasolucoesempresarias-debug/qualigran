@@ -91,3 +91,30 @@ def test_hoje_e_carga_releem_depois_de_um_minuto(monkeypatch):
     assert p.hoje_analitico() == date(2026, 12, 14)      # ainda dentro do minuto
     relogio[0] += 61
     assert (p.hoje_analitico(), p.carga_tag()) == (date(2026, 12, 15), '2')
+
+
+# ── Botão de filial em todas as abas (16/12/2026) ──
+TELAS_FILIAL = ['index', 'receita', 'metas', 'carteira', 'vendedores', 'performance', 'categorias', 'abc', 'mix', 'radar',
+                'tendencias', 'gerencial', 'recuperacao', 'tratativas', 'evolucao', 'financeiro/fluxo', 'financeiro/receber',
+                'financeiro/inadimplencia', 'financeiro/pagar']
+
+
+def test_toda_aba_usa_o_mesmo_botao_de_filial():
+    from pathlib import Path
+    raiz = Path(server.__file__).parent
+    for t in TELAS_FILIAL:
+        html = (raiz / f'{t}.html').read_text(encoding='utf-8')
+        assert '/static/filial.js' in html and 'Filial.montar(' in html, t
+
+
+def test_mix_filtra_filial_e_vendedor_na_lista_inteira():
+    linhas = [{'codcli': i, 'codusur': 10 + i % 2, 'codsupervisor': 1 if i % 2 else 5, 'cliente': 'x'} for i in range(500)]
+    assert len(server._mix_aplicar_filtros_locais(linhas, None, '5', None)) == 250     # antes: só as 200 da tela
+    assert len(server._mix_aplicar_filtros_locais(linhas, '11', '1', None)) == 250
+    assert len(server._mix_aplicar_filtros_locais(linhas, None, None, None)) == 500
+
+
+def test_sem_vendedor_fica_fora_da_media_da_equipe():
+    base = {'taxa_positivacao': .5, 'positivacao_amostra_pequena': False}
+    assert server._taxa_comparavel({**base, 'codusur': 10})
+    assert not server._taxa_comparavel({**base, 'codusur': 0})

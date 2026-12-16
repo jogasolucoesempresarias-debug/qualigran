@@ -17,6 +17,7 @@
 <div class="pagina">
   <div class="top-bar" data-joga-header data-titulo="Contas a pagar"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
   <div class="contexto"><span><b>O que tenho que pagar, quando, para quem e em quê?</b> Títulos a pagar em aberto e como a Qualigran pagou nos últimos 12 meses.</span>
     <span id="ctxHoje" class="mono"></span></div>
 
@@ -177,10 +178,14 @@ let BUSCA = null;
   try {
     const o = await FIN.api('/financeiro/api/opcoes');
     document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    const ini = await Filial.montar({ lista: o.filiais, esconder: ['#fFilial'], antes: '.filtros', nota: 'Filial do título',
+      aoMudar: cods => { document.getElementById('fFilial').value = cods[0] || ''; return carregar(); } });
+    document.getElementById('fFilial').value = ini[0] || '';
     BUSCA = FIN.buscaPessoa(document.getElementById('fForn'), o.pessoas.filter(x => x.fornecedor), cod => { FORN = cod; carregar(); });
   } catch (e) { /* filtros são opcionais */ }
   document.getElementById('btnLimpar').onclick = () => {
     document.getElementById('fFilial').value = '';
+    Filial.marcar([]);
     if (BUSCA && FORN) BUSCA.limpar(); else carregar();
   };
   carregar();

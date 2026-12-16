@@ -86,15 +86,10 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Evolução da carteira"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="controls">
-    <!-- (13/12/2026, pedido do João) o "Universo" Campo/Lojas/Telemarketing veio da cópia: aqui todo
-         vendedor é do mesmo tipo e só aparecia "Campo". No lugar, a filial — o mesmo que abrir o time. -->
-    <span class="ctrl-label">Filial</span>
-    <select id="selFilial" onchange="this.value ? irTime(this.value) : irEmpresa()">
-      <option value="">Todas</option>
-    </select>
-    <span class="ctrl-label" style="margin-left:10px">Comparar</span>
+    <span class="ctrl-label">Comparar</span>
     <div style="display:flex;gap:6px">
       <button class="btn-sm on" id="compMes" onclick="setComp('mes')" title="Último mês fechado contra o anterior">Mês anterior</button>
       <button class="btn-sm" id="compPer" onclick="setComp('periodo')" title="Média dos 3 meses antes do uso registrado × média dos meses desde então">Antes × depois do uso</button>
@@ -215,10 +210,10 @@ function qs() {
   if (_comp === 'periodo') p.set('comp', 'periodo');
   return p.toString();
 }
-function navegar() { history.replaceState(null, '', '/evolucao' + (qs() ? '?' + qs() : '')); carregar(); }
+function navegar() { history.replaceState(null, '', '/evolucao' + (qs() ? '?' + qs() : '')); return carregar(); }
 function setFiltro(k, v) { F[k] = v; if (k !== 'supervisor') F.supervisor = ''; F.vendedor = ''; navegar(); }
-function irEmpresa() { F.supervisor = ''; F.vendedor = ''; navegar(); }
-function irTime(id) { if (id == null) return; F.supervisor = String(id); F.vendedor = ''; navegar(); }
+function irEmpresa() { F.supervisor = ''; F.vendedor = ''; return navegar(); }
+function irTime(id) { if (id == null) return; F.supervisor = String(id); F.vendedor = ''; return navegar(); }
 // 06/10/2026 (Gabriel): clicar no vendedor troca cards e gráficos para ele. A série dele já veio
 // no drill do time (_d.rcas) — só redesenha, sem nova chamada. Clicar de novo volta para o time.
 function irVendedor(id) {
@@ -228,6 +223,7 @@ function irVendedor(id) {
 }
 
 async function carregar() {
+  Filial.marcar(F.supervisor ? [F.supervisor] : []);
   try {
     _d = await fetchJSON('/api/evolucao-carteira?' + qs());
     document.getElementById('loading').classList.add('hidden');
@@ -245,7 +241,6 @@ function antesTxt() {
 }
 
 function render() {
-  document.getElementById('selFilial').value = F.supervisor;
   const p = antesTxt();
   document.getElementById('regua').innerHTML =
     `<b>Cobertura</b> = % da carteira ativa (clientes cadastrados no vendedor que compraram em 365 dias) que comprou nos últimos 60 dias, no fim de cada mês — a mesma régua do Gerencial e da Performance · ` +
@@ -436,16 +431,12 @@ function renderAvisos() {
     `<br><br><b>Comparação "usa × não usa" fora da tela por enquanto.</b> Um usuário com acesso a quase todas as áreas marcava todos os times como "usa", então a comparação não media nada. O uso continua sendo gravado todo mês, e a comparação volta quando a classificação for corrigida.`;
 }
 
-(async () => {   // filiais do seletor (as mesmas do Dashboard)
-  try {
-    const j = await fetchJSON('/api/_internal/supervisores-map');
-    const sel = document.getElementById('selFilial');
-    Object.entries(j.supervisores || {}).sort((a, b) => (a[1].nome || '').localeCompare(b[1].nome || ''))
-      .forEach(([cod, v]) => sel.insertAdjacentHTML('beforeend', `<option value="${esc(cod)}">${esc(v.nome || cod)}</option>`));
-    sel.value = F.supervisor;
-  } catch (e) { /* sem a lista: o seletor fica só com "Todas" */ }
+(async () => {
+  const ini = await Filial.montar({ nota: Filial.DO_DONO, inicial: F.supervisor ? [F.supervisor] : [],
+    aoMudar: cods => cods.length ? irTime(cods[0]) : irEmpresa() });
+  F.supervisor = ini[0] || '';
+  carregar();
 })();
-carregar();
 </script>
 </body>
 </html>

@@ -37,6 +37,7 @@
 <div class="pagina">
   <div class="top-bar" data-joga-header data-titulo="Fluxo de caixa"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
   <div class="contexto"><span><b>Vou ter caixa?</b> Dia a dia, o que entra e sai pelos títulos em aberto e com quanto o caixa fecha cada dia.</span>
     <span id="ctxHoje" class="mono"></span></div>
 
@@ -271,11 +272,15 @@ async function carregar() {
   try {
     const o = await FIN.api('/financeiro/api/opcoes');
     document.getElementById('fFilial').insertAdjacentHTML('beforeend', o.filiais.map(f => `<option value="${f.cod}">${FIN.esc(f.nome)}</option>`).join(''));
+    const ini = await Filial.montar({ lista: o.filiais, esconder: ['#fFilial'], antes: '.filtros', nota: 'Filial do título',
+      aoMudar: cods => { document.getElementById('fFilial').value = cods[0] || ''; return carregar(); } });
+    document.getElementById('fFilial').value = ini[0] || '';
     busca = FIN.buscaPessoa(document.getElementById('fPessoa'), o.pessoas, cod => { PESSOA = cod; carregar(); });
   } catch (e) { /* filtros são opcionais */ }
   document.getElementById('fFilial').addEventListener('change', carregar);
   document.getElementById('btnLimpar').onclick = () => {
     document.getElementById('fFilial').value = '';
+    Filial.marcar([]);
     if (busca && PESSOA) busca.limpar(); else carregar();
   };
   carregar();

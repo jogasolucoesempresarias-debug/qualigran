@@ -253,6 +253,7 @@
 
   <div class="top-bar" data-joga-header data-titulo="Carteira RFM"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div id="bannerErro" class="banner-aviso hidden">
     <span id="bannerErroMsg">Dados em atualização. Tente em alguns minutos.</span>
@@ -929,6 +930,7 @@ async function renderReceitaPositivacao() {
 }
 
 async function loadClientes() {
+  Filial.marcar(_filtros.time ? [_filtros.time] : []);
   const params = new URLSearchParams({
     modo: _modo,
     limit: PAGE_SIZE,
@@ -1097,7 +1099,20 @@ function aplicarFiltros() {
   _limparFiltrosInvalidos();   // ex: cidade não existe na UF nova → limpa
   repopularTodosFiltros();     // cross-filter: 1 dropdown muda → outros 3 narram
   _offset = 0;
-  loadClientes();
+  return loadClientes();
+}
+
+// filial escolhida nos botões → os dois campos de filtro (o da Visão geral e o do Próximo pedido)
+function porFilial(cod) {
+  const t = _timesMap[String(cod)], v = cod ? (t ? `${t.nome} (${cod})` : String(cod)) : '';
+  document.getElementById('filt_time').value = v;
+  document.getElementById('ppTime').value = v;
+  _filtros.time = cod ? String(cod) : '';
+  repopularTodosFiltros();
+}
+function escolherFilial(cod) {
+  porFilial(cod);
+  return Promise.all([aplicarFiltros(), _ppCarregado ? carregarProximo() : null]);
 }
 
 let _debounceId;
@@ -1151,6 +1166,7 @@ function limparFiltros() {
   _filtros = { segmento: [], classe: [], status: [], vendedor: '', time: '', uf: '', cidade: '', busca: '', dias_min: '', dias_max: '', sort: 'receita_perdida', dir: 'desc' };
   document.getElementById('filt_vendedor').value = '';
   document.getElementById('filt_time').value = '';
+  if (document.getElementById('ppTime').value) { document.getElementById('ppTime').value = ''; if (_ppCarregado) carregarProximo(); }
   document.getElementById('filt_uf').value = '';
   document.getElementById('filt_cidade').value = '';
   document.getElementById('filt_busca').value = '';
@@ -1331,7 +1347,7 @@ function irParaCliente(codcli) {
 let _ppDeb;
 function debouncedProximo() { clearTimeout(_ppDeb); _ppDeb = setTimeout(carregarProximo, 400); }
 function limparProximo() {
-  document.getElementById('ppTime').value = '';
+  if (document.getElementById('ppTime').value) { porFilial(''); aplicarFiltros(); }
   document.getElementById('ppVend').value = '';
   document.getElementById('ppBusca').value = '';
   document.getElementById('ppTrat').value = '';
@@ -1446,6 +1462,12 @@ async function carregarTudo(retry) {
     await Promise.all([loadVendedores(), loadTimes()]);
     await loadRfm();
     _aplicarParamsURL();
+    // os botões de filial valem para as duas abas (Visão geral e Próximo pedido)
+    if (!Filial.ativo()) {
+      const ini = await Filial.montar({ esconder: ['#filt_time', '#ppTime'], nota: Filial.DO_DONO,
+        inicial: _filtros.time ? [_filtros.time] : [], aoMudar: cods => escolherFilial(cods[0] || '') });
+      if (ini.length) porFilial(ini[0]);
+    }
     await loadClientes();
     document.getElementById('loading').classList.add('hidden');
     document.getElementById('app').classList.remove('hidden');

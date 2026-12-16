@@ -105,6 +105,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Carteira em risco × recuperada"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="controls">
     <span class="ctrl-label">Mês</span>
@@ -242,7 +243,7 @@ function navegar() {
   if (_sup) p.set('supervisor', _sup);
   if (_vend) p.set('vendedor', _vend);
   history.replaceState(null, '', '/recuperacao' + (p.toString() ? '?' + p : ''));
-  carregar();
+  return carregar();
 }
 
 function setMes(m) { _mes = m; _periodo = ''; navegar(); }
@@ -250,11 +251,12 @@ function setMes(m) { _mes = m; _periodo = ''; navegar(); }
 function setPeriodo(p) { _periodo = (_periodo === p) ? '' : p; _mes = ''; navegar(); }
 const variosMeses = () => (_data.periodo_meses || []).length > 1;
 const rotPer = () => variosMeses() ? 'no período' : 'no mês';
-function irEmpresa() { _sup = ''; _vend = ''; navegar(); }
-function irTime(id) { _sup = String(id); _vend = ''; navegar(); }
+function irEmpresa() { _sup = ''; _vend = ''; return navegar(); }
+function irTime(id) { _sup = String(id); _vend = ''; return navegar(); }
 function irVendedor(id) { _vend = String(id); navegar(); }
 
 async function carregar() {
+  Filial.marcar(_sup ? [_sup] : []);
   try {
     _data = await fetchJSON('/api/recuperacao?' + qs());
     _periodo = _data.periodo || '';
@@ -489,7 +491,12 @@ function exportarLista() {
   window.location.href = '/api/recuperacao/listas/csv?' + qs({ tipo:_lista, plano:_plano });
 }
 
-carregar();
+(async () => {
+  const ini = await Filial.montar({ nota: Filial.DO_DONO, inicial: _sup ? [_sup] : [],
+    aoMudar: cods => cods.length ? irTime(cods[0]) : irEmpresa() });
+  _sup = ini[0] || '';
+  carregar();
+})();
 </script>
 </body>
 </html>

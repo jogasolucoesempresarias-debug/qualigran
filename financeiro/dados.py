@@ -155,7 +155,7 @@ def _filtro_regime(regime):
 
 
 def _receita_vendas(cur, d0, d1):
-    """{(ano, mês): receita} pela régua do Comercial (venda faturada, data de saída)."""
+    """{(ano, mês): receita} pela régua do Comercial (venda faturada, data de emissão)."""
     cur.execute("""SELECT extract(year FROM dtsaida)::int, extract(month FROM dtsaida)::int, sum(vlvenda)
                    FROM faturamento_vendas WHERE codoper = 'S' AND dtsaida BETWEEN %s AND %s GROUP BY 1, 2""",
                 (d0, d1))
@@ -769,7 +769,8 @@ def receber(filial=None, vendedor=None, cliente=None, cobranca=None):
                                   nullif(trim(celular2_pess), ''), nullif(trim(fone2_pess), ''))
                            FROM redsis_pessoas WHERE cod_pess = ANY(%s)""", (cods,))
             fone = {a: b for a, b in cur.fetchall() if b}
-        cur.execute("SELECT cod_estab, coalesce(nullif(trim(fant_estb), ''), nom_estb) FROM redsis_estab")
+        cur.execute("""SELECT e.cod_estab, coalesce(s.nome, nullif(trim(e.fant_estb), ''), e.nom_estb)
+                       FROM redsis_estab e LEFT JOIN pcsuperv s ON s.codsupervisor = e.cod_estab""")
         filiais = {a: (b or '').strip() for a, b in cur.fetchall()}
         # crédito do cliente em aberto (devolução/adiantamento: título a receber com saldo negativo) abate a dívida
         cur.execute(f"""SELECT cod_pess, -sum(saldo_fat) FROM redsis_faturas
@@ -986,8 +987,10 @@ def opcoes():
     título em aberto ou movimento nos últimos 2 anos)."""
     with _conn() as c:
         cur = c.cursor()
-        cur.execute(f"""SELECT DISTINCT f.cod_estab, coalesce(nullif(trim(e.fant_estb), ''), e.nom_estb)
-                        FROM redsis_faturas f LEFT JOIN redsis_estab e USING (cod_estab) WHERE coalesce(f.cod_pess, 0) NOT IN ({_SQL_GRUPO})
+        cur.execute(f"""SELECT DISTINCT f.cod_estab, coalesce(s.nome, nullif(trim(e.fant_estb), ''), e.nom_estb)
+                        FROM redsis_faturas f LEFT JOIN redsis_estab e USING (cod_estab)
+                        LEFT JOIN pcsuperv s ON s.codsupervisor = f.cod_estab   -- o nome curto do Comercial
+                        WHERE coalesce(f.cod_pess, 0) NOT IN ({_SQL_GRUPO})
                         ORDER BY 1""")
         filiais = [{'cod': a, 'nome': (b or f'Filial {a}').strip()} for a, b in cur.fetchall()]
         cur.execute("""SELECT codvend_pess, max(trim(nomvend_pess)) FROM redsis_faturas

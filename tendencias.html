@@ -69,6 +69,7 @@
 <div id="app" class="dashboard hidden">
   <div class="top-bar" data-joga-header data-titulo="Tendências — Cohort Retention"></div>
   <script src="/static/joga-header.js"></script>
+  <script src="/static/filial.js"></script>
 
   <div class="info-banner">
     <strong>Cohort Retention</strong>: linhas = mês da PRIMEIRA compra de novos clientes; colunas = meses depois (M+0, M+1, ...). Cor = % desses clientes que voltaram a comprar NESSE mês específico. <span style="color:var(--text-dim);">Click numa célula → lista clientes do bucket.</span>
@@ -186,7 +187,7 @@ function popularVendedores() {
 function onSupervisorChange() {
   document.getElementById('filt_vendedor').value = '';
   popularVendedores();
-  aplicar();
+  return aplicar();
 }
 
 async function loadSupervisores() {
@@ -313,12 +314,13 @@ function aplicar() {
   _periodo = parseInt(document.getElementById('filt_periodo').value, 10);
   _vendedor = document.getElementById('filt_vendedor').value;
   _supervisor = document.getElementById('filt_supervisor').value;
-  loadCohort();
+  return loadCohort();
 }
 
 function limparFiltros() {
   document.getElementById('filt_periodo').value = '12';
   document.getElementById('filt_supervisor').value = '';
+  Filial.marcar([]);
   document.getElementById('filt_vendedor').value = '';
   popularVendedores();   // sem supervisor → volta a lista liberada completa
   aplicar();
@@ -328,6 +330,9 @@ async function carregar() {
   try {
     await loadMe();
     await Promise.all([loadVendedores(), loadSupervisores()]);
+    const ini = await Filial.montar({ esconder: ['#ff_supervisor'], nota: Filial.DO_DONO,
+      aoMudar: cods => { document.getElementById('filt_supervisor').value = cods[0] || ''; return onSupervisorChange(); } });
+    if (ini.length) { document.getElementById('filt_supervisor').value = _supervisor = ini[0]; popularVendedores(); }
     await loadCohort();
   } catch (e) {
     document.getElementById('loading').innerHTML = '<div style="color:var(--red)">Erro: ' + e.message + '</div>';
